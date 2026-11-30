@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">Nightband</string>
+    <string name="notification_channel_name">Nightband Playback</string>
+    <string name="notification_channel_description">Persistent playback controls for Nightband radio streams</string>
+    <string name="action_add_favorite">Add to favorites</string>
+    <string name="action_remove_favorite">Remove from favorites</string>
+    <string name="action_share_station">Share station URL</string>
+    <string name="action_copy_url">Copy stream URL</string>
+    <string name="action_play_now">Play station</string>
+    <string name="search_placeholder">Search stations, genres, countries…</string>
+    <string name="share_chooser_title">Share radio station</string>
+</resources>

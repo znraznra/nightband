@@ -1,0 +1,6 @@
+{
+  "name": "Nightband",
+  "description": "Minimalist low-RAM radio streaming app with offline Room cache, background ExoPlayer, sleep timer, and battery monitor.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

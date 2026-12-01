@@ -138,13 +138,11 @@ object SharedPlayerManager {
             currentMode == AdaptiveBitrateMode.AUTO && degradedModeActive -> 40_000
             else -> Int.MAX_VALUE
         }
-        val offloadMode = if (audioEffectsActive) {
-            AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
-        } else {
-            AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
-        }
+        // Keep hardware audio offload disabled for continuous live internet radio streams:
+        // hardware offload suspends the app loop while draining the DSP buffer, which causes
+        // infinite chunked Icecast/MP3 streams to cut off a few minutes after screen-off on many devices.
         val offloadPrefs = AudioOffloadPreferences.Builder()
-            .setAudioOffloadMode(offloadMode)
+            .setAudioOffloadMode(AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED)
             .build()
 
         player.trackSelectionParameters = player.trackSelectionParameters

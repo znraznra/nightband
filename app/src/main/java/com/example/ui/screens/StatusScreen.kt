@@ -21,10 +21,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -181,11 +183,22 @@ fun StatusScreen() {
 
                 HorizontalDivider(color = NightOutline)
 
+                val (guardValue, guardColor) = when {
+                    playbackState.cpuWakeLockActive && playbackState.wifiLockActive ->
+                        "CPU + Wi-Fi Locked" to NightSuccess
+                    playbackState.cpuWakeLockActive ->
+                        "CPU Locked" to WarmGold
+                    playbackState.isPlaying || playbackState.isBuffering ->
+                        "Unlocked" to NightError
+                    else ->
+                        "Standby (Paused)" to NightOnSurfaceMuted
+                }
+
                 StatusRow("Real-Time Drain Rate", status.drainRateText)
                 StatusRow("Charge Level", "${status.batteryPct}%")
                 StatusRow("Power State", if (status.isCharging) "Charging / AC" else "On Battery")
                 StatusRow("Temperature", "${status.batteryTempCelsius} °C")
-                StatusRow("Screen-Off Guard", "Partial WakeLock + Low-Latency Wi-Fi Lock")
+                StatusRow("Screen-Off Guard", guardValue, guardColor)
                 StatusRow("Stream Quality Guard", playbackState.adaptiveMode.label)
                 StatusRow("Visualizer Throttle", "30 FPS (33ms · 0-alloc)")
             }
@@ -422,12 +435,23 @@ private fun openBatteryOptimizationSettings(context: android.content.Context) {
 }
 
 @Composable
-fun StatusRow(label: String, value: String) {
+fun StatusRow(label: String, value: String, valueColor: Color = NightOnCanvas) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text = label, style = MaterialTheme.typography.bodyMedium, color = NightOnSurfaceMuted)
-        Text(text = value, style = MaterialTheme.typography.labelMedium, color = NightOnCanvas)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = NightOnSurfaceMuted,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium,
+            color = valueColor,
+            textAlign = TextAlign.End
+        )
     }
 }

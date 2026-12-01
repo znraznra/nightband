@@ -18,12 +18,23 @@ data class PlaybackState(
     val activeBitrateKbps: Int = 0,
     val isFallbackActive: Boolean = false,
     val abrStatusNote: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val cpuWakeLockActive: Boolean = false,
+    val wifiLockActive: Boolean = false
 )
 
 object PlaybackStateHolder {
     private val _playbackState = MutableStateFlow(PlaybackState())
     val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
+
+    fun updateGuardStatus(cpuWakeLockActive: Boolean, wifiLockActive: Boolean) {
+        _playbackState.update {
+            it.copy(
+                cpuWakeLockActive = cpuWakeLockActive,
+                wifiLockActive = wifiLockActive
+            )
+        }
+    }
 
     fun updateStation(station: StationEntity?, clearFallback: Boolean = true) {
         _playbackState.update {

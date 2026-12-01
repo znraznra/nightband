@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Radio
@@ -29,6 +30,7 @@ import com.example.R
 import com.example.data.db.StationEntity
 import com.example.service.PlaybackStateHolder
 import com.example.ui.RadioViewModel
+import com.example.ui.components.AddCustomStationDialog
 import com.example.ui.components.StationCard
 import com.example.ui.theme.*
 
@@ -57,6 +59,7 @@ fun HomeScreen(
     val isSearchingRemote by viewModel.isSearchingRemote.collectAsStateWithLifecycle()
     val playbackState by PlaybackStateHolder.playbackState.collectAsStateWithLifecycle()
     val view = LocalView.current
+    var showAddCustomDialog by remember { mutableStateOf(false) }
 
     val isFiltering = query.isNotBlank() || !selectedGenre.isNullOrBlank()
     val displayedStations = if (isFiltering) searchResults else allStations
@@ -105,17 +108,49 @@ fun HomeScreen(
                 )
             }
 
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = NightSurface,
-                border = BorderStroke(0.75.dp, NightOutline)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "$totalCount stations",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = NightOnSurfaceMuted,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                )
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = NightSurface,
+                    border = BorderStroke(0.75.dp, NightOutline)
+                ) {
+                    Text(
+                        text = "$totalCount",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NightOnSurfaceMuted,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+
+                FilledTonalButton(
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        showAddCustomDialog = true
+                    },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = WarmGoldSoft,
+                        contentColor = WarmGold
+                    ),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 36.dp)
+                        .testTag("add_custom_station_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.action_add_custom_station),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
             }
         }
 
@@ -336,7 +371,10 @@ fun HomeScreen(
                         onFavorite = {
                             viewModel.toggleFavorite(station)
                         },
-                        onShareFeedback = onShowMessage
+                        onShareFeedback = onShowMessage,
+                        onDeleteCustom = {
+                            viewModel.deleteCustomStation(station)
+                        }
                     )
                 }
 
@@ -364,5 +402,27 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    if (showAddCustomDialog) {
+        AddCustomStationDialog(
+            onDismiss = { showAddCustomDialog = false },
+            onSubmit = { name, url, tags, addToFavorites, playImmediately, onError ->
+                viewModel.addCustomStation(
+                    name = name,
+                    url = url,
+                    tags = tags,
+                    addToFavorites = addToFavorites,
+                    playImmediately = playImmediately
+                ) { result ->
+                    result.onSuccess { created ->
+                        showAddCustomDialog = false
+                        onShowMessage("Added ${created.name}")
+                    }.onFailure { err ->
+                        onError(err.message ?: "Invalid stream URL")
+                    }
+                }
+            }
+        )
     }
 }

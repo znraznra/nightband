@@ -1,5 +1,6 @@
 package com.example.data.network
 
+import android.net.Uri
 import android.util.Log
 import com.example.data.db.RadioDao
 import com.example.data.db.RadioDatabase
@@ -11,6 +12,7 @@ import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 class RadioRepository(
@@ -225,6 +227,62 @@ class RadioRepository(
     suspend fun markRecent(station: StationEntity) = withContext(Dispatchers.IO) {
         radioDao.upsertPreservingUserState(listOf(station))
         radioDao.markAsRecent(station.stationuuid, System.currentTimeMillis())
+    }
+
+    suspend fun addCustomStation(
+        name: String,
+        rawUrl: String,
+        tags: String = "",
+        addToFavorites: Boolean = true
+    ): Result<StationEntity> = withContext(Dispatchers.IO) {
+        val trimmedUrl = rawUrl.trim()
+        val parsed = try {
+            Uri.parse(trimmedUrl)
+        } catch (_: Exception) {
+            null
+        }
+        val scheme = parsed?.scheme?.lowercase()
+        val host = parsed?.host
+        if (parsed == null || (scheme != "http" && scheme != "https") || host.isNullOrBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Enter a valid http:// or https:// stream URL"))
+        }
+
+        val resolvedName = name.trim().ifBlank { host }.take(80)
+        val lowerPath = (parsed.path ?: "").lowercase()
+        val inferredCodec = when {
+            lowerPath.endsWith(".m3u8") -> "HLS"
+            lowerPath.endsWith(".aac") || lowerPath.endsWith(".m4a") -> "AAC"
+            lowerPath.endsWith(".ogg") || lowerPath.endsWith(".oga") -> "OGG"
+            lowerPath.endsWith(".opus") -> "OPUS"
+            lowerPath.endsWith(".flac") -> "FLAC"
+            lowerPath.endsWith(".mp3") -> "MP3"
+            else -> "STREAM"
+        }
+
+        val customStation = StationEntity(
+            stationuuid = "custom-${UUID.randomUUID()}",
+            name = resolvedName,
+            url = trimmedUrl.take(256),
+            urlResolved = trimmedUrl.take(256),
+            tags = tags.trim().take(80),
+            country = "Custom",
+            codec = inferredCodec,
+            bitrate = 0,
+            clickCount = 1_000_000,
+            isFavorite = addToFavorites
+        )
+
+        radioDao.upsertPreservingUserState(listOf(customStation))
+        if (addToFavorites) {
+            radioDao.updateFavorite(customStation.stationuuid, true)
+        }
+        Result.success(customStation)
+    }
+
+    suspend fun deleteCustomStation(uuid: String) = withContext(Dispatchers.IO) {
+        if (uuid.startsWith("custom-")) {
+            radioDao.deleteStation(uuid)
+        }
     }
 
     suspend fun clearNonFavorites() = withContext(Dispatchers.IO) {

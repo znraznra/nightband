@@ -110,7 +110,10 @@ fun RecentScreen(
                         onFavorite = {
                             viewModel.toggleFavorite(station)
                         },
-                        onShareFeedback = onShowMessage
+                        onShareFeedback = onShowMessage,
+                        onDeleteCustom = {
+                            viewModel.deleteCustomStation(station)
+                        }
                     )
                 }
             }

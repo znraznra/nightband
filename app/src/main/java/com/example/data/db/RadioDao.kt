@@ -80,6 +80,9 @@ interface RadioDao {
     @Query("SELECT COUNT(*) FROM stations")
     suspend fun getStationsCount(): Int
 
-    @Query("DELETE FROM stations WHERE isFavorite = 0 AND isRecent = 0")
+    @Query("DELETE FROM stations WHERE stationuuid = :uuid")
+    suspend fun deleteStation(uuid: String)
+
+    @Query("DELETE FROM stations WHERE isFavorite = 0 AND isRecent = 0 AND stationuuid NOT LIKE 'custom-%'")
     suspend fun clearNonFavorites()
 }

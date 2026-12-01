@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.*
@@ -44,8 +45,10 @@ fun StationCard(
     isCurrentStation: Boolean = false,
     onPlay: () -> Unit,
     onFavorite: () -> Unit,
-    onShareFeedback: (String) -> Unit = {}
+    onShareFeedback: (String) -> Unit = {},
+    onDeleteCustom: (() -> Unit)? = null
 ) {
+    val isCustom = remember(station.stationuuid) { station.stationuuid.startsWith("custom-") }
     var menuExpanded by remember { mutableStateOf(false) }
     val view = LocalView.current
     val context = LocalContext.current
@@ -138,12 +141,16 @@ fun StationCard(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = NightSurfaceSubtle
+                            color = if (isCustom) WarmGoldSoft else NightSurfaceSubtle
                         ) {
                             Text(
-                                text = "${station.codec} · ${if (station.bitrate > 0) "${station.bitrate}k" else "AUTO"}",
+                                text = if (isCustom) {
+                                    "CUSTOM · ${station.codec}"
+                                } else {
+                                    "${station.codec} · ${if (station.bitrate > 0) "${station.bitrate}k" else "AUTO"}"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isCurrentStation) WarmGold else NightOnSurfaceMuted,
+                                color = if (isCurrentStation || isCustom) WarmGold else NightOnSurfaceMuted,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
@@ -321,6 +328,31 @@ fun StationCard(
                 },
                 modifier = Modifier.testTag("context_menu_play")
             )
+
+            if (isCustom && onDeleteCustom != null) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = stringResource(R.string.action_delete_custom_station),
+                            color = NightError
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = null,
+                            tint = NightError
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        onDeleteCustom()
+                        onShareFeedback("Deleted ${station.name}")
+                    },
+                    modifier = Modifier.testTag("context_menu_delete_custom")
+                )
+            }
         }
     }
 }

@@ -192,6 +192,44 @@ class RadioViewModel(application: Application) :
         }
     }
 
+    fun addCustomStation(
+        name: String,
+        url: String,
+        tags: String,
+        addToFavorites: Boolean,
+        playImmediately: Boolean,
+        onResult: (Result<StationEntity>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = repository.addCustomStation(
+                name = name,
+                rawUrl = url,
+                tags = tags,
+                addToFavorites = addToFavorites
+            )
+            result.onSuccess { created ->
+                if (playImmediately) {
+                    playStation(created)
+                }
+            }
+            onResult(result)
+        }
+    }
+
+    fun deleteCustomStation(station: StationEntity) {
+        if (!station.stationuuid.startsWith("custom-")) return
+        viewModelScope.launch {
+            if (PlaybackStateHolder.playbackState.value.currentStation?.stationuuid == station.stationuuid) {
+                stopPlayback()
+                PlaybackStateHolder.clearSession()
+            }
+            repository.deleteCustomStation(station.stationuuid)
+            _searchResults.update { list ->
+                list.filterNot { it.stationuuid == station.stationuuid }
+            }
+        }
+    }
+
     fun playStation(station: StationEntity) {
         viewModelScope.launch {
             val app = getApplication<Application>()

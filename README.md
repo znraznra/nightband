@@ -118,6 +118,13 @@ gradlew.bat :app:testDebugUnitTest
 gradlew.bat :app:assembleDebug
 ```
 
+### Automated GitHub Releases
+
+Every push to `main` (or manual `workflow_dispatch`) triggers `.github/workflows/release.yml` to compile a signed APK, generate a git commit changelog since the previous release tag, and publish the build directly to **GitHub Releases**.
+
+- Without extra configuration, CI signs with a consistent keystore derived from `debug.keystore.base64` so updates install cleanly on your device.
+- For production upload-key signing, add `KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` under **Settings → Secrets and variables → Actions** in GitHub.
+
 ---
 
 ## License

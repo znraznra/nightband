@@ -5,21 +5,41 @@ import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLivePlaybackSpeedControl
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 
 /**
  * Owns a single, shared ExoPlayer instance across the application process to guarantee
- * low memory usage on 128MB RAM devices and prevent competing audio decoders.
+ * low memory usage on 128MB RAM devices, prevent competing audio decoders, and support
+ * adaptive bitrate (ABR) track selection on HLS/DASH streams.
  */
 object SharedPlayerManager {
 
     @Volatile
     private var sharedPlayer: ExoPlayer? = null
+
+    @Volatile
+    private var trackSelector: DefaultTrackSelector? = null
+
+    @Volatile
+    private var bandwidthMeter: DefaultBandwidthMeter? = null
+
+    @Volatile
+    private var currentMode: AdaptiveBitrateMode = AdaptiveBitrateMode.AUTO
+
+    @Volatile
+    private var degradedModeActive: Boolean = false
+
+    @Volatile
+    private var audioEffectsActive: Boolean = false
 
     @OptIn(UnstableApi::class)
     fun getOrCreatePlayer(context: Context): ExoPlayer {
@@ -35,29 +55,47 @@ object SharedPlayerManager {
             }
 
             val appContext = context.applicationContext
-            val bandwidthMeter = DefaultBandwidthMeter.Builder(appContext).build()
+            currentMode = PlaybackPersistence.loadAdaptiveMode(appContext)
 
-            // Safe buffer parameters: minBufferMs (6000) >= bufferForPlaybackAfterRebufferMs (3000) >= bufferForPlaybackMs (1500)
-            // Target buffer capped at 2MB for strict 128MB RAM budget
+            val meter = DefaultBandwidthMeter.Builder(appContext)
+                .setResetOnNetworkTypeChange(true)
+                .build()
+            bandwidthMeter = meter
+
+            val selector = DefaultTrackSelector(
+                appContext,
+                AdaptiveTrackSelection.Factory()
+            )
+            trackSelector = selector
+
+            // Resilient jitter buffer capped at 3MB to protect 128MB RAM baseline while absorbing network blips
             val loadControl = DefaultLoadControl.Builder()
-                .setBufferDurationsMs(6_000, 15_000, 1_500, 3_000)
-                .setTargetBufferBytes(2 * 1024 * 1024)
+                .setBufferDurationsMs(8_000, 20_000, 1_500, 3_500)
+                .setTargetBufferBytes(3 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(false)
                 .build()
 
             val httpDataSourceFactory = DefaultHttpDataSource.Factory()
                 .setUserAgent("NightbandRadio/1.0 (Android; Media3)")
-                .setConnectTimeoutMs(12_000)
-                .setReadTimeoutMs(15_000)
+                .setConnectTimeoutMs(14_000)
+                .setReadTimeoutMs(20_000)
                 .setAllowCrossProtocolRedirects(true)
 
             val mediaSourceFactory = DefaultMediaSourceFactory(httpDataSourceFactory)
+                .setLiveTargetOffsetMs(4_000L)
+
+            val liveSpeedControl = DefaultLivePlaybackSpeedControl.Builder()
+                .setFallbackMinPlaybackSpeed(0.98f)
+                .setFallbackMaxPlaybackSpeed(1.02f)
+                .build()
 
             val player = ExoPlayer.Builder(appContext)
                 .setLooper(Looper.getMainLooper())
+                .setTrackSelector(selector)
                 .setMediaSourceFactory(mediaSourceFactory)
-                .setBandwidthMeter(bandwidthMeter)
+                .setBandwidthMeter(meter)
                 .setLoadControl(loadControl)
+                .setLivePlaybackSpeedControl(liveSpeedControl)
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -70,8 +108,50 @@ object SharedPlayerManager {
                 .build()
 
             sharedPlayer = player
+            applyTrackParameters()
             return player
         }
+    }
+
+    fun setAdaptiveConstraints(mode: AdaptiveBitrateMode, degradedConnection: Boolean = false) {
+        currentMode = mode
+        degradedModeActive = degradedConnection
+        applyTrackParameters()
+    }
+
+    fun setAudioEffectsActive(active: Boolean) {
+        audioEffectsActive = active
+        applyTrackParameters()
+    }
+
+    @OptIn(UnstableApi::class)
+    fun getEstimatedBitrateKbps(): Int {
+        val bps = bandwidthMeter?.bitrateEstimate ?: return 0
+        return if (bps > 0) (bps / 1000L).toInt() else 0
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun applyTrackParameters() {
+        val player = sharedPlayer ?: return
+        val maxAudioBps = when {
+            currentMode == AdaptiveBitrateMode.LOW_BANDWIDTH -> 32_000
+            currentMode == AdaptiveBitrateMode.AUTO && degradedModeActive -> 40_000
+            else -> Int.MAX_VALUE
+        }
+        val offloadMode = if (audioEffectsActive) {
+            AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
+        } else {
+            AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+        }
+        val offloadPrefs = AudioOffloadPreferences.Builder()
+            .setAudioOffloadMode(offloadMode)
+            .build()
+
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setMaxAudioBitrate(maxAudioBps)
+            .setAudioOffloadPreferences(offloadPrefs)
+            .build()
     }
 
     fun getExistingPlayer(): ExoPlayer? = sharedPlayer
@@ -80,6 +160,8 @@ object SharedPlayerManager {
         synchronized(this) {
             sharedPlayer?.release()
             sharedPlayer = null
+            trackSelector = null
+            bandwidthMeter = null
         }
     }
 }

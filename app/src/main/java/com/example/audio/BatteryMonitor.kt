@@ -3,6 +3,7 @@ package com.example.audio
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.ConnectivityManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Debug
@@ -25,7 +26,9 @@ data class SystemStatus(
     val nativeHeapMb: Long = 0L,
     val baselineBudgetMb: Long = 128L,
     val deviceMaxHeapMb: Long = 128L,
-    val isBatteryOptimizationIgnored: Boolean = false
+    val isBatteryOptimizationIgnored: Boolean = false,
+    val isBackgroundDataUnrestricted: Boolean = true,
+    val restrictBackgroundStatus: Int = ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED
 )
 
 object BatteryMonitor {
@@ -115,6 +118,19 @@ object BatteryMonitor {
             true
         }
 
+        val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val restrictStatus = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && connectivityManager != null) {
+            try {
+                connectivityManager.restrictBackgroundStatus
+            } catch (_: Exception) {
+                ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED
+            }
+        } else {
+            ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED
+        }
+        val backgroundDataUnrestricted =
+            restrictStatus != ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+
         val updated = SystemStatus(
             batteryPct = batteryPct,
             isCharging = isCharging,
@@ -127,7 +143,9 @@ object BatteryMonitor {
             nativeHeapMb = nativeMb,
             baselineBudgetMb = 128L,
             deviceMaxHeapMb = maxMemoryMb,
-            isBatteryOptimizationIgnored = ignoringOptimization
+            isBatteryOptimizationIgnored = ignoringOptimization,
+            isBackgroundDataUnrestricted = backgroundDataUnrestricted,
+            restrictBackgroundStatus = restrictStatus
         )
         _status.value = updated
         return updated

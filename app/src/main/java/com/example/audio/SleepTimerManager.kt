@@ -30,7 +30,7 @@ object SleepTimerManager {
                 // Fade out volume smoothly over the final 30 seconds
                 if (millisUntilFinished <= 30_000L) {
                     val fadeFactor = (millisUntilFinished / 30_000f).coerceIn(0f, 1f)
-                    PlaybackStateHolder.updateVolume(fadeFactor)
+                    PlaybackStateHolder.updateSleepFade(fadeFactor)
                 }
             }
 
@@ -38,7 +38,7 @@ object SleepTimerManager {
                 _isTimerActive.value = false
                 _remainingTimeMs.value = 0L
                 RadioPlayerService.stopPlayback(appContext)
-                PlaybackStateHolder.updateVolume(1.0f)
+                PlaybackStateHolder.updateSleepFade(1.0f)
             }
         }.start()
     }
@@ -48,6 +48,6 @@ object SleepTimerManager {
         countDownTimer = null
         _isTimerActive.value = false
         _remainingTimeMs.value = 0L
-        PlaybackStateHolder.updateVolume(1.0f)
+        PlaybackStateHolder.updateSleepFade(1.0f)
     }
 }

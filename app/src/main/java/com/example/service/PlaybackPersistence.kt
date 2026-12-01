@@ -3,10 +3,16 @@ package com.example.service
 import android.content.Context
 import com.example.data.db.StationEntity
 
+enum class AdaptiveBitrateMode(val label: String) {
+    AUTO("Auto ABR"),
+    LOW_BANDWIDTH("Low-BW 32k"),
+    HIGH_QUALITY("HQ Only")
+}
+
 /**
  * Ultra-lightweight SharedPreferences store for the active/last station so the
- * Home Screen widget, lock-screen resumption, and START_STICKY recovery work
- * instantaneously without querying Room or holding large objects in RAM.
+ * Home Screen widget, lock-screen resumption, adaptive mode, and START_STICKY recovery
+ * work instantaneously without querying Room or holding large objects in RAM.
  */
 object PlaybackPersistence {
     private const val PREFS_NAME = "nightband_playback_prefs"
@@ -18,6 +24,8 @@ object PlaybackPersistence {
     private const val KEY_CODEC = "last_codec"
     private const val KEY_BITRATE = "last_bitrate"
     private const val KEY_WAS_PLAYING = "was_playing"
+    private const val KEY_ADAPTIVE_MODE = "adaptive_mode"
+    private const val KEY_BANNER_DISMISSED = "restriction_banner_dismissed"
 
     fun saveStation(context: Context, station: StationEntity) {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -42,6 +50,35 @@ object PlaybackPersistence {
     fun wasPlaying(context: Context): Boolean {
         return context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean(KEY_WAS_PLAYING, false)
+    }
+
+    fun saveAdaptiveMode(context: Context, mode: AdaptiveBitrateMode) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_ADAPTIVE_MODE, mode.name)
+            .apply()
+    }
+
+    fun loadAdaptiveMode(context: Context): AdaptiveBitrateMode {
+        val raw = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_ADAPTIVE_MODE, AdaptiveBitrateMode.AUTO.name)
+        return try {
+            AdaptiveBitrateMode.valueOf(raw ?: AdaptiveBitrateMode.AUTO.name)
+        } catch (_: Exception) {
+            AdaptiveBitrateMode.AUTO
+        }
+    }
+
+    fun setRestrictionBannerDismissed(context: Context, dismissed: Boolean) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BANNER_DISMISSED, dismissed)
+            .apply()
+    }
+
+    fun isRestrictionBannerDismissed(context: Context): Boolean {
+        return context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_BANNER_DISMISSED, false)
     }
 
     fun loadLastStation(context: Context): StationEntity? {

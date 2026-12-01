@@ -6,6 +6,7 @@ import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,12 +24,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.*
+import com.example.R
+import com.example.audio.AudioFxManager
+import com.example.audio.BatteryMonitor
+import com.example.service.PlaybackPersistence
 import com.example.service.PlaybackStateHolder
 import com.example.ui.RadioViewModel
 import com.example.ui.theme.*
@@ -51,15 +61,35 @@ sealed class Screen(
 fun MainScreen(viewModel: RadioViewModel) {
     val navController = rememberNavController()
     val playbackState by PlaybackStateHolder.playbackState.collectAsStateWithLifecycle()
+    val fxState by AudioFxManager.state.collectAsStateWithLifecycle()
+    val systemStatus by BatteryMonitor.status.collectAsStateWithLifecycle()
     var showPlayerSheet by remember { mutableStateOf(false) }
+    var playerSheetTab by remember { mutableStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val view = LocalView.current
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var bannerDismissed by remember {
+        mutableStateOf(PlaybackPersistence.isRestrictionBannerDismissed(context))
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ -> }
+
+    // Refresh restriction status on resume so banner auto-hides after user grants exemptions
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                BatteryMonitor.updateMetrics(context, isAudioPlaying = playbackState.isPlaying)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     // Request notification permission once on Android 13+ when playback starts
     LaunchedEffect(playbackState.currentStation) {
@@ -72,6 +102,7 @@ fun MainScreen(viewModel: RadioViewModel) {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+        BatteryMonitor.updateMetrics(context, isAudioPlaying = playbackState.isPlaying)
     }
 
     val showMessage: (String) -> Unit = { msg ->
@@ -88,6 +119,13 @@ fun MainScreen(viewModel: RadioViewModel) {
         Screen.Sync,
         Screen.Status
     )
+
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+    val showRestrictionBanner = !bannerDismissed &&
+        playbackState.currentStation != null &&
+        currentRoute != Screen.Status.route &&
+        (!systemStatus.isBackgroundDataUnrestricted || !systemStatus.isBatteryOptimizationIgnored)
 
     Scaffold(
         containerColor = NightCanvas,
@@ -109,8 +147,84 @@ fun MainScreen(viewModel: RadioViewModel) {
                     .fillMaxWidth()
                     .background(NightSurface)
             ) {
+                // Optional dismissible banner guiding users when OS battery/data restrictions threaten screen-off playback
+                AnimatedVisibility(visible = showRestrictionBanner) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, top = 8.dp)
+                            .testTag("restriction_warning_banner"),
+                        shape = RoundedCornerShape(12.dp),
+                        color = WarmGoldSoft,
+                        border = BorderStroke(0.75.dp, WarmGoldBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Shield,
+                                contentDescription = null,
+                                tint = WarmGold,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.banner_restriction_warning),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NightOnCanvas,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                    navController.navigate(Screen.Status.route) {
+                                        popUpTo(navController.graph.findStartDestination().id) {
+                                            saveState = true
+                                        }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                modifier = Modifier.testTag("banner_fix_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.banner_fix_action),
+                                    color = WarmGold,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    bannerDismissed = true
+                                    PlaybackPersistence.setRestrictionBannerDismissed(context, true)
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("banner_dismiss_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Dismiss",
+                                    tint = NightOnSurfaceMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Floating Mini-Player Bar
                 playbackState.currentStation?.let { station ->
+                    val displayBitrate = when {
+                        playbackState.activeBitrateKbps > 0 -> playbackState.activeBitrateKbps
+                        station.bitrate > 0 -> station.bitrate
+                        else -> 128
+                    }
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -118,6 +232,7 @@ fun MainScreen(viewModel: RadioViewModel) {
                             .clip(RoundedCornerShape(16.dp))
                             .clickable {
                                 view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                                playerSheetTab = 0
                                 showPlayerSheet = true
                             },
                         shape = RoundedCornerShape(16.dp),
@@ -167,13 +282,32 @@ fun MainScreen(viewModel: RadioViewModel) {
                                     text = when {
                                         playbackState.errorMessage != null -> playbackState.errorMessage!!
                                         playbackState.isBuffering -> "Buffering stream…"
-                                        playbackState.isPlaying -> "Live · ${station.codec} ${station.bitrate}k"
+                                        playbackState.isFallbackActive -> "Low-BW · ${station.codec} ${displayBitrate}k"
+                                        playbackState.isPlaying -> "Live · ${station.codec} ${displayBitrate}k"
                                         else -> "Paused · Tap to expand"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (playbackState.errorMessage != null) NightError else WarmGold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            // Quick Equalizer Shortcut
+                            IconButton(
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                    playerSheetTab = 1
+                                    showPlayerSheet = true
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("mini_player_eq_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Tune,
+                                    contentDescription = stringResource(R.string.eq_title),
+                                    tint = if (fxState.fxEnabled) WarmGold else NightOnSurfaceMuted
                                 )
                             }
 
@@ -216,9 +350,6 @@ fun MainScreen(viewModel: RadioViewModel) {
                     contentColor = NightOnCanvas,
                     windowInsets = WindowInsets.navigationBars
                 ) {
-                    val navBackStackEntry by navController.currentBackStackEntryAsState()
-                    val currentRoute = navBackStackEntry?.destination?.route
-
                     items.forEach { screen ->
                         val selected = currentRoute == screen.route
                         NavigationBarItem(
@@ -275,6 +406,7 @@ fun MainScreen(viewModel: RadioViewModel) {
         if (showPlayerSheet) {
             PlayerModalSheet(
                 viewModel = viewModel,
+                initialTab = playerSheetTab,
                 onDismiss = { showPlayerSheet = false }
             )
         }

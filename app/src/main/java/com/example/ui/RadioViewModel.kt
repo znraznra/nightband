@@ -9,9 +9,11 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewModelScope
 import com.example.NightbandApp
 import com.example.data.db.StationEntity
+import com.example.service.AdaptiveBitrateMode
 import com.example.service.PlaybackPersistence
 import com.example.service.PlaybackStateHolder
 import com.example.service.RadioPlayerService
+import com.example.service.SharedPlayerManager
 import com.example.widget.NightbandWidgetProvider
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -261,6 +263,27 @@ class RadioViewModel(application: Application) :
 
     fun stopPlayback() {
         RadioPlayerService.stopPlayback(getApplication())
+    }
+
+    fun setAdaptiveBitrateMode(mode: AdaptiveBitrateMode) {
+        val app = getApplication<Application>()
+        PlaybackPersistence.saveAdaptiveMode(app, mode)
+        PlaybackStateHolder.updateAdaptiveStatus(
+            mode = mode,
+            note = when (mode) {
+                AdaptiveBitrateMode.LOW_BANDWIDTH -> "Low-BW mode active (<= 32 kbps cap)"
+                AdaptiveBitrateMode.HIGH_QUALITY -> "HQ mode active (adaptive fallback off)"
+                AdaptiveBitrateMode.AUTO -> null
+            }
+        )
+        SharedPlayerManager.setAdaptiveConstraints(
+            mode = mode,
+            degradedConnection = mode == AdaptiveBitrateMode.LOW_BANDWIDTH
+        )
+    }
+
+    fun restoreHqStream() {
+        RadioPlayerService.restoreHqStream(getApplication())
     }
 
     override fun onStart(owner: LifecycleOwner) {

@@ -285,6 +285,97 @@ class RadioRepository(
         }
     }
 
+    /**
+     * Searches local SQLite first, then Radio Browser API failover mirrors for a
+     * lower-bitrate (16..maxBitrateKbps) stream of the same station when the user's
+     * connection struggles with higher bitrates (e.g. 128/320 kbps -> 24-48 kbps).
+     */
+    suspend fun findLowBitrateFallback(
+        station: StationEntity,
+        maxBitrateKbps: Int = 64
+    ): StationEntity? = withContext(Dispatchers.IO) {
+        val currentUrl = station.urlResolved.ifBlank { station.url }
+        if (currentUrl.contains(".m3u8", ignoreCase = true)) {
+            return@withContext null
+        }
+
+        val cleanBaseName = station.name
+            .replace(Regex("\\b\\d{2,3}\\s*k(bps)?\\b", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\b(MP3|AAC\\+?|OGG|OPUS|FLAC|HQ|HD|HI-FI|STREAM)\\b", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("[\\(\\)\\[\\]\\-_|]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+        if (cleanBaseName.length < 3) return@withContext null
+
+        val localMatch = queryLocalLowBitrate(
+            pattern = "%$cleanBaseName%",
+            excludeUuid = station.stationuuid,
+            excludeUrl = currentUrl,
+            maxBitrateKbps = maxBitrateKbps
+        )
+        if (localMatch != null) return@withContext localMatch
+
+        return@withContext try {
+            val dtos = executeWithFailover { service ->
+                service.searchStations(name = cleanBaseName.take(40), limit = 30)
+            }
+            val normalized = normalizeDtos(dtos)
+            if (normalized.isNotEmpty()) {
+                radioDao.upsertPreservingUserState(normalized)
+            }
+            normalized
+                .filter {
+                    it.stationuuid != station.stationuuid &&
+                        it.urlResolved != currentUrl &&
+                        it.bitrate in 16..maxBitrateKbps
+                }
+                .minByOrNull { kotlin.math.abs(it.bitrate - 32) }
+        } catch (e: Exception) {
+            Log.w("RadioRepository", "Low-bitrate mirror lookup failed: ${e.message}")
+            null
+        }
+    }
+
+    private fun queryLocalLowBitrate(
+        pattern: String,
+        excludeUuid: String,
+        excludeUrl: String,
+        maxBitrateKbps: Int
+    ): StationEntity? {
+        val sql = """
+            SELECT stationuuid, name, url, urlResolved, tags, country, codec, bitrate,
+                   clickCount, isFavorite, isRecent, lastPlayedTimestamp
+            FROM stations
+            WHERE name LIKE ?
+              AND stationuuid != ?
+              AND urlResolved != ?
+              AND bitrate BETWEEN 16 AND ?
+            ORDER BY ABS(bitrate - 32) ASC, clickCount DESC
+            LIMIT 1
+        """.trimIndent()
+
+        database.openHelper.readableDatabase
+            .query(sql, arrayOf(pattern, excludeUuid, excludeUrl, maxBitrateKbps.toString()))
+            .use { cursor ->
+                if (!cursor.moveToFirst()) return null
+                return StationEntity(
+                    stationuuid = cursor.getString(cursor.getColumnIndexOrThrow("stationuuid")),
+                    name = cursor.getString(cursor.getColumnIndexOrThrow("name")),
+                    url = cursor.getString(cursor.getColumnIndexOrThrow("url")),
+                    urlResolved = cursor.getString(cursor.getColumnIndexOrThrow("urlResolved")),
+                    tags = cursor.getString(cursor.getColumnIndexOrThrow("tags")),
+                    country = cursor.getString(cursor.getColumnIndexOrThrow("country")),
+                    codec = cursor.getString(cursor.getColumnIndexOrThrow("codec")),
+                    bitrate = cursor.getInt(cursor.getColumnIndexOrThrow("bitrate")),
+                    clickCount = cursor.getInt(cursor.getColumnIndexOrThrow("clickCount")),
+                    isFavorite = cursor.getInt(cursor.getColumnIndexOrThrow("isFavorite")) == 1,
+                    isRecent = cursor.getInt(cursor.getColumnIndexOrThrow("isRecent")) == 1,
+                    lastPlayedTimestamp = cursor.getLong(cursor.getColumnIndexOrThrow("lastPlayedTimestamp"))
+                )
+            }
+    }
+
     suspend fun clearNonFavorites() = withContext(Dispatchers.IO) {
         radioDao.clearNonFavorites()
         clearRoomQueryCache()

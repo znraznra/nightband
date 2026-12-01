@@ -8,9 +8,16 @@ import kotlinx.coroutines.flow.update
 
 data class PlaybackState(
     val currentStation: StationEntity? = null,
+    val originalHqStation: StationEntity? = null,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
+    val userVolume: Float = 1.0f,
+    val sleepFadeFactor: Float = 1.0f,
     val volume: Float = 1.0f,
+    val adaptiveMode: AdaptiveBitrateMode = AdaptiveBitrateMode.AUTO,
+    val activeBitrateKbps: Int = 0,
+    val isFallbackActive: Boolean = false,
+    val abrStatusNote: String? = null,
     val errorMessage: String? = null
 )
 
@@ -18,18 +25,62 @@ object PlaybackStateHolder {
     private val _playbackState = MutableStateFlow(PlaybackState())
     val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
 
-    fun updateStation(station: StationEntity?) {
-        _playbackState.update { it.copy(currentStation = station, errorMessage = null) }
+    fun updateStation(station: StationEntity?, clearFallback: Boolean = true) {
+        _playbackState.update {
+            it.copy(
+                currentStation = station,
+                originalHqStation = if (clearFallback) null else it.originalHqStation,
+                isFallbackActive = if (clearFallback) false else it.isFallbackActive,
+                abrStatusNote = if (clearFallback) null else it.abrStatusNote,
+                activeBitrateKbps = station?.bitrate ?: 0,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun activateLowBitrateFallback(originalHq: StationEntity, fallback: StationEntity, note: String) {
+        _playbackState.update {
+            it.copy(
+                currentStation = fallback,
+                originalHqStation = originalHq,
+                isFallbackActive = true,
+                activeBitrateKbps = fallback.bitrate,
+                abrStatusNote = note,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun updateAdaptiveStatus(
+        mode: AdaptiveBitrateMode = _playbackState.value.adaptiveMode,
+        activeBitrateKbps: Int = _playbackState.value.activeBitrateKbps,
+        note: String? = _playbackState.value.abrStatusNote
+    ) {
+        _playbackState.update {
+            it.copy(
+                adaptiveMode = mode,
+                activeBitrateKbps = activeBitrateKbps,
+                abrStatusNote = note
+            )
+        }
     }
 
     fun updateFavoriteStatus(uuid: String, isFavorite: Boolean) {
         _playbackState.update { state ->
             val current = state.currentStation
-            if (current != null && current.stationuuid == uuid) {
-                state.copy(currentStation = current.copy(isFavorite = isFavorite))
-            } else {
-                state
-            }
+            val hq = state.originalHqStation
+            state.copy(
+                currentStation = if (current != null && current.stationuuid == uuid) {
+                    current.copy(isFavorite = isFavorite)
+                } else {
+                    current
+                },
+                originalHqStation = if (hq != null && hq.stationuuid == uuid) {
+                    hq.copy(isFavorite = isFavorite)
+                } else {
+                    hq
+                }
+            )
         }
     }
 
@@ -46,8 +97,24 @@ object PlaybackStateHolder {
         _playbackState.update { it.copy(isBuffering = isBuffering) }
     }
 
-    fun updateVolume(volume: Float) {
-        _playbackState.update { it.copy(volume = volume.coerceIn(0f, 1f)) }
+    fun updateUserVolume(volume: Float) {
+        val safeUser = volume.coerceIn(0f, 1f)
+        _playbackState.update {
+            it.copy(
+                userVolume = safeUser,
+                volume = (safeUser * it.sleepFadeFactor).coerceIn(0f, 1f)
+            )
+        }
+    }
+
+    fun updateSleepFade(fadeFactor: Float) {
+        val safeFade = fadeFactor.coerceIn(0f, 1f)
+        _playbackState.update {
+            it.copy(
+                sleepFadeFactor = safeFade,
+                volume = (it.userVolume * safeFade).coerceIn(0f, 1f)
+            )
+        }
     }
 
     fun updateError(message: String?) {
@@ -57,6 +124,12 @@ object PlaybackStateHolder {
     }
 
     fun clearSession() {
-        _playbackState.value = PlaybackState()
+        val currentMode = _playbackState.value.adaptiveMode
+        val currentUserVol = _playbackState.value.userVolume
+        _playbackState.value = PlaybackState(
+            adaptiveMode = currentMode,
+            userVolume = currentUserVol,
+            volume = currentUserVol
+        )
     }
 }

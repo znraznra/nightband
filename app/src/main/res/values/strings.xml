@@ -23,4 +23,20 @@
     <string name="search_placeholder">Search stations, genres, countries…</string>
     <string name="share_chooser_title">Share radio station</string>
     <string name="widget_description">Compact Nightband radio status and real-time battery drain monitor</string>
+    <string name="eq_title">Equalizer &amp; Audio FX</string>
+    <string name="eq_tab_tuner">Tuner</string>
+    <string name="eq_tab_fx">Equalizer</string>
+    <string name="eq_master_toggle">Audio FX Engine</string>
+    <string name="eq_bass_boost">Bass Boost</string>
+    <string name="eq_virtualizer">Virtualizer</string>
+    <string name="eq_loudness">Loudness Boost</string>
+    <string name="eq_volume">Output Volume</string>
+    <string name="eq_reset">Reset Flat</string>
+    <string name="abr_title">Stream Quality &amp; Stall Guard</string>
+    <string name="abr_restore_hq">Restore HQ</string>
+    <string name="unrestricted_data_title">Unrestricted Background Data</string>
+    <string name="unrestricted_data_desc">Allow Nightband to keep streaming smoothly when Data Saver is on or the screen is off.</string>
+    <string name="unrestricted_data_action">Open Data Usage Settings</string>
+    <string name="banner_restriction_warning">Background data or battery may be restricted when screen is off.</string>
+    <string name="banner_fix_action">Fix</string>
 </resources>

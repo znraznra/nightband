@@ -20,7 +20,8 @@ data class PlaybackState(
     val abrStatusNote: String? = null,
     val errorMessage: String? = null,
     val cpuWakeLockActive: Boolean = false,
-    val wifiLockActive: Boolean = false
+    val wifiLockActive: Boolean = false,
+    val screenOffEvents: List<String> = emptyList()
 )
 
 object PlaybackStateHolder {
@@ -33,6 +34,22 @@ object PlaybackStateHolder {
                 cpuWakeLockActive = cpuWakeLockActive,
                 wifiLockActive = wifiLockActive
             )
+        }
+    }
+
+    fun recordDiagnostic(event: String) {
+        val cal = java.util.Calendar.getInstance()
+        val stamp = String.format(
+            java.util.Locale.US,
+            "%02d:%02d:%02d",
+            cal.get(java.util.Calendar.HOUR_OF_DAY),
+            cal.get(java.util.Calendar.MINUTE),
+            cal.get(java.util.Calendar.SECOND)
+        )
+        val entry = "$stamp · $event"
+        _playbackState.update { state ->
+            val updated = (listOf(entry) + state.screenOffEvents).take(6)
+            state.copy(screenOffEvents = updated)
         }
     }
 

@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -15,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.CellTower
 import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.*
@@ -28,6 +31,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -194,11 +198,25 @@ fun StatusScreen() {
                         "Standby (Paused)" to NightOnSurfaceMuted
                 }
 
+                val notificationsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    ) == PackageManager.PERMISSION_GRANTED
+                } else {
+                    true
+                }
+
                 StatusRow("Real-Time Drain Rate", status.drainRateText)
                 StatusRow("Charge Level", "${status.batteryPct}%")
                 StatusRow("Power State", if (status.isCharging) "Charging / AC" else "On Battery")
                 StatusRow("Temperature", "${status.batteryTempCelsius} °C")
                 StatusRow("Screen-Off Guard", guardValue, guardColor)
+                StatusRow(
+                    "Media Notification",
+                    if (notificationsGranted) "Active" else "Blocked (Enable in App Info)",
+                    if (notificationsGranted) NightSuccess else NightError
+                )
                 StatusRow("Stream Quality Guard", playbackState.adaptiveMode.label)
                 StatusRow("Visualizer Throttle", "30 FPS (33ms · 0-alloc)")
             }
@@ -364,6 +382,39 @@ fun StatusScreen() {
                             } else {
                                 "Open Battery Optimization Settings"
                             }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (playbackState.screenOffEvents.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(14.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = NightSurface,
+                border = BorderStroke(0.75.dp, NightOutline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.History, contentDescription = null, tint = WarmGold)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Playback & Screen-Off Log",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = NightOnCanvas
+                        )
+                    }
+                    HorizontalDivider(color = NightOutline)
+                    playbackState.screenOffEvents.forEach { entry ->
+                        Text(
+                            text = entry,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NightOnSurfaceMuted
                         )
                     }
                 }

@@ -68,9 +68,9 @@ object SharedPlayerManager {
             )
             trackSelector = selector
 
-            // Resilient jitter buffer capped at 3MB to protect 128MB RAM baseline while absorbing network blips
+            // Resilient jitter buffer capped at 3MB to protect 128MB RAM baseline while absorbing screen-off network blips
             val loadControl = DefaultLoadControl.Builder()
-                .setBufferDurationsMs(8_000, 20_000, 1_500, 3_500)
+                .setBufferDurationsMs(15_000, 45_000, 1_500, 3_500)
                 .setTargetBufferBytes(3 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(false)
                 .build()
@@ -78,7 +78,7 @@ object SharedPlayerManager {
             val httpDataSourceFactory = DefaultHttpDataSource.Factory()
                 .setUserAgent("NightbandRadio/1.0 (Android; Media3)")
                 .setConnectTimeoutMs(14_000)
-                .setReadTimeoutMs(20_000)
+                .setReadTimeoutMs(30_000)
                 .setAllowCrossProtocolRedirects(true)
 
             val mediaSourceFactory = DefaultMediaSourceFactory(httpDataSourceFactory)

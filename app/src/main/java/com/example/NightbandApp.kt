@@ -17,7 +17,7 @@ class NightbandApp : Application(), ComponentCallbacks2 {
         super.onCreate()
         instance = this
         database = RadioDatabase.getInstance(this)
-        repository = RadioRepository(database.radioDao())
+        repository = RadioRepository(database)
     }
 
     override fun onTrimMemory(level: Int) {

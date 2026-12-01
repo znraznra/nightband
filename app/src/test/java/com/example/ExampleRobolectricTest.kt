@@ -1,5 +1,6 @@
 package com.example
 
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
@@ -11,14 +12,19 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.audio.BatteryMonitor
 import com.example.data.db.RadioDatabase
 import com.example.data.db.StationEntity
+import com.example.data.network.RadioRepository
 import com.example.service.RadioPlayerService
+import com.example.service.SharedPlayerManager
 import com.example.ui.components.StationCard
 import com.example.ui.theme.MyApplicationTheme
+import com.example.widget.NightbandWidgetProvider
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -39,6 +45,15 @@ class ExampleRobolectricTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
         assertEquals("Nightband", appName)
+    }
+
+    @Test
+    fun `shared player manager returns single shared ExoPlayer instance`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val first = SharedPlayerManager.getOrCreatePlayer(context)
+        val second = SharedPlayerManager.getOrCreatePlayer(context)
+        assertSame(first, second)
+        SharedPlayerManager.releasePlayer()
     }
 
     @Test
@@ -69,12 +84,13 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `room upsert preserves favorite and recent state`() = runBlocking {
+    fun `one-shot search and room cache cleanup preserve favorite and recent state`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, RadioDatabase::class.java)
             .allowMainThreadQueries()
             .build()
         val dao = db.radioDao()
+        val repo = RadioRepository(db, dao)
 
         val station = StationEntity(
             stationuuid = "uuid-1",
@@ -95,13 +111,28 @@ class ExampleRobolectricTest {
             listOf(station.copy(name = "Midnight Jazz HD", bitrate = 192, isFavorite = false, isRecent = false))
         )
 
+        val matches = repo.searchLocalStationsOneShot("Jazz")
+        assertEquals(1, matches.size)
+        assertEquals("Midnight Jazz HD", matches.first().name)
+        assertTrue(matches.first().isFavorite)
+        assertTrue(matches.first().isRecent)
+
+        repo.clearRoomQueryCache()
+
         val saved = dao.getFavoriteStations().first()
         assertEquals(1, saved.size)
-        assertEquals("Midnight Jazz HD", saved.first().name)
-        assertTrue(saved.first().isFavorite)
-        assertTrue(saved.first().isRecent)
         assertEquals(12345L, saved.first().lastPlayedTimestamp)
         db.close()
+    }
+
+    @Test
+    fun `battery monitor and widget provider update cleanly`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val status = BatteryMonitor.updateMetrics(context, isAudioPlaying = true)
+        assertTrue(status.drainRateText.isNotBlank())
+
+        val widgetProvider = NightbandWidgetProvider()
+        widgetProvider.onUpdate(context, AppWidgetManager.getInstance(context), intArrayOf(1))
     }
 
     @Test

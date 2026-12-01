@@ -1,6 +1,7 @@
 package com.example.data.db
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -9,6 +10,23 @@ import androidx.room.RoomDatabase
 abstract class RadioDatabase : RoomDatabase() {
 
     abstract fun radioDao(): RadioDao
+
+    /**
+     * Releases SQLite page/query caches back to the OS immediately after search
+     * results are rendered or when UI enters the background.
+     */
+    fun clearQueryCache() {
+        try {
+            if (isOpen) {
+                openHelper.writableDatabase.query("PRAGMA shrink_memory").use { it.moveToFirst() }
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            SQLiteDatabase.releaseMemory()
+        } catch (_: Exception) {
+        }
+    }
 
     companion object {
         @Volatile

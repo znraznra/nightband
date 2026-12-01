@@ -2,6 +2,7 @@ package com.example.data.network
 
 import android.util.Log
 import com.example.data.db.RadioDao
+import com.example.data.db.RadioDatabase
 import com.example.data.db.StationEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -12,7 +13,10 @@ import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import java.util.concurrent.TimeUnit
 
-class RadioRepository(private val radioDao: RadioDao) {
+class RadioRepository(
+    private val database: RadioDatabase,
+    private val radioDao: RadioDao = database.radioDao()
+) {
 
     private val mirrors = listOf(
         "https://de1.api.radio-browser.info/",
@@ -24,7 +28,6 @@ class RadioRepository(private val radioDao: RadioDao) {
     @Volatile
     private var currentMirrorIndex = 0
 
-    // Minimal connection pool & no body logging to keep RAM usage well below 128MB
     private val okHttpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
@@ -74,9 +77,60 @@ class RadioRepository(private val radioDao: RadioDao) {
 
     fun getStationsPaged(limit: Int): Flow<List<StationEntity>> = radioDao.getStationsPaged(limit)
 
-    fun searchLocalStations(query: String, limit: Int = 80): Flow<List<StationEntity>> {
-        return radioDao.searchStations(query, limit)
-    }
+    /**
+     * Executes a one-shot SQLite cursor query that immediately closes its CursorWindow
+     * instead of holding an active Room cursor observer in RAM.
+     */
+    suspend fun searchLocalStationsOneShot(query: String, limit: Int = 80): List<StationEntity> =
+        withContext(Dispatchers.IO) {
+            val pattern = "%${query.trim()}%"
+            val sql = """
+                SELECT stationuuid, name, url, urlResolved, tags, country, codec, bitrate,
+                       clickCount, isFavorite, isRecent, lastPlayedTimestamp
+                FROM stations
+                WHERE name LIKE ? OR tags LIKE ? OR country LIKE ?
+                ORDER BY clickCount DESC, name ASC
+                LIMIT ?
+            """.trimIndent()
+
+            val results = ArrayList<StationEntity>(minOf(limit, 32))
+            database.openHelper.readableDatabase
+                .query(sql, arrayOf(pattern, pattern, pattern, limit.toString()))
+                .use { cursor ->
+                    val idxUuid = cursor.getColumnIndexOrThrow("stationuuid")
+                    val idxName = cursor.getColumnIndexOrThrow("name")
+                    val idxUrl = cursor.getColumnIndexOrThrow("url")
+                    val idxResolved = cursor.getColumnIndexOrThrow("urlResolved")
+                    val idxTags = cursor.getColumnIndexOrThrow("tags")
+                    val idxCountry = cursor.getColumnIndexOrThrow("country")
+                    val idxCodec = cursor.getColumnIndexOrThrow("codec")
+                    val idxBitrate = cursor.getColumnIndexOrThrow("bitrate")
+                    val idxClicks = cursor.getColumnIndexOrThrow("clickCount")
+                    val idxFav = cursor.getColumnIndexOrThrow("isFavorite")
+                    val idxRecent = cursor.getColumnIndexOrThrow("isRecent")
+                    val idxTs = cursor.getColumnIndexOrThrow("lastPlayedTimestamp")
+
+                    while (cursor.moveToNext()) {
+                        results.add(
+                            StationEntity(
+                                stationuuid = cursor.getString(idxUuid),
+                                name = cursor.getString(idxName),
+                                url = cursor.getString(idxUrl),
+                                urlResolved = cursor.getString(idxResolved),
+                                tags = cursor.getString(idxTags),
+                                country = cursor.getString(idxCountry),
+                                codec = cursor.getString(idxCodec),
+                                bitrate = cursor.getInt(idxBitrate),
+                                clickCount = cursor.getInt(idxClicks),
+                                isFavorite = cursor.getInt(idxFav) == 1,
+                                isRecent = cursor.getInt(idxRecent) == 1,
+                                lastPlayedTimestamp = cursor.getLong(idxTs)
+                            )
+                        )
+                    }
+                }
+            results
+        }
 
     suspend fun searchRemoteStations(query: String): Result<List<StationEntity>> = withContext(Dispatchers.IO) {
         try {
@@ -127,6 +181,7 @@ class RadioRepository(private val radioDao: RadioDao) {
                 offset += limit
             }
 
+            clearRoomQueryCache()
             Result.success(totalInserted)
         } catch (e: Exception) {
             Log.e("RadioRepository", "Sync failed", e)
@@ -162,10 +217,6 @@ class RadioRepository(private val radioDao: RadioDao) {
         }
     }
 
-    suspend fun ensureStationSaved(station: StationEntity) = withContext(Dispatchers.IO) {
-        radioDao.upsertPreservingUserState(listOf(station))
-    }
-
     suspend fun setFavorite(station: StationEntity, isFavorite: Boolean) = withContext(Dispatchers.IO) {
         radioDao.upsertPreservingUserState(listOf(station))
         radioDao.updateFavorite(station.stationuuid, isFavorite)
@@ -178,9 +229,16 @@ class RadioRepository(private val radioDao: RadioDao) {
 
     suspend fun clearNonFavorites() = withContext(Dispatchers.IO) {
         radioDao.clearNonFavorites()
+        clearRoomQueryCache()
+    }
+
+    suspend fun clearRoomQueryCache() = withContext(Dispatchers.IO) {
+        database.clearQueryCache()
+        okHttpClient.connectionPool.evictAll()
     }
 
     fun trimCaches() {
+        database.clearQueryCache()
         okHttpClient.connectionPool.evictAll()
     }
 

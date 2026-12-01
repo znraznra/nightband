@@ -9,4 +9,5 @@
     <string name="action_play_now">Play station</string>
     <string name="search_placeholder">Search stations, genres, countries…</string>
     <string name="share_chooser_title">Share radio station</string>
+    <string name="widget_description">Compact Nightband radio status and real-time battery drain monitor</string>
 </resources>

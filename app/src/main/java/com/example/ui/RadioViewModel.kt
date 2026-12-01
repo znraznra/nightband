@@ -4,18 +4,25 @@ import android.app.Application
 import android.content.ComponentCallbacks2
 import android.content.res.Configuration
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewModelScope
 import com.example.NightbandApp
 import com.example.data.db.StationEntity
+import com.example.service.PlaybackPersistence
 import com.example.service.PlaybackStateHolder
 import com.example.service.RadioPlayerService
+import com.example.widget.NightbandWidgetProvider
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
-class RadioViewModel(application: Application) : AndroidViewModel(application), ComponentCallbacks2 {
+class RadioViewModel(application: Application) :
+    AndroidViewModel(application),
+    DefaultLifecycleObserver,
+    ComponentCallbacks2 {
 
     private val repository = (application as NightbandApp).repository
 
@@ -40,11 +47,16 @@ class RadioViewModel(application: Application) : AndroidViewModel(application), 
     private val _isSearchingRemote = MutableStateFlow(false)
     val isSearchingRemote: StateFlow<Boolean> = _isSearchingRemote.asStateFlow()
 
+    private val _searchResults = MutableStateFlow<List<StationEntity>>(emptyList())
+    val searchResults: StateFlow<List<StationEntity>> = _searchResults.asStateFlow()
+
     val totalStationCount: StateFlow<Int> = repository.stationCount
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val allStations: StateFlow<List<StationEntity>> = _displayLimit
-        .flatMapLatest { limit -> repository.getStationsPaged(limit) }
+        .flatMapLatest { limit ->
+            if (limit <= 0) flowOf(emptyList()) else repository.getStationsPaged(limit)
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val favoriteStations: StateFlow<List<StationEntity>> = repository.favoriteStations
@@ -62,34 +74,56 @@ class RadioViewModel(application: Application) : AndroidViewModel(application), 
         }
     }
 
-    val searchResults: StateFlow<List<StationEntity>> = effectiveFilter
-        .debounce(300L)
-        .distinctUntilChanged()
-        .flatMapLatest { filter ->
-            if (filter.isBlank()) {
-                flowOf(emptyList())
-            } else {
-                // Trigger remote search in background if query >= 2 chars so online discovery works immediately
-                if (filter.length >= 2) {
-                    viewModelScope.launch {
-                        _isSearchingRemote.value = true
-                        repository.searchRemoteStations(filter)
-                        _isSearchingRemote.value = false
-                    }
-                }
-                repository.searchLocalStations(filter, limit = 80)
-            }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
     init {
         application.registerComponentCallbacks(this)
-        // Bootstrap a lightweight 500-station starter batch on first launch if DB is empty
+
+        // Debounced search flow (300ms + distinctUntilChanged) using one-shot Room cursor queries
+        viewModelScope.launch {
+            effectiveFilter
+                .debounce(300L)
+                .distinctUntilChanged()
+                .collectLatest { filter ->
+                    if (filter.isBlank()) {
+                        _searchResults.value = emptyList()
+                        repository.clearRoomQueryCache()
+                    } else {
+                        val localMatches = repository.searchLocalStationsOneShot(filter, limit = 80)
+                        _searchResults.value = localMatches
+
+                        if (filter.length >= 2) {
+                            _isSearchingRemote.value = true
+                            val remoteResult = repository.searchRemoteStations(filter)
+                            _isSearchingRemote.value = false
+                            if (remoteResult.isSuccess) {
+                                _searchResults.value = repository.searchLocalStationsOneShot(filter, limit = 80)
+                            }
+                        }
+                    }
+                }
+        }
+
+        // Restore last active station into UI banner if service is already running/persisted
+        val persisted = PlaybackPersistence.loadLastStation(application)
+        if (persisted != null && PlaybackStateHolder.playbackState.value.currentStation == null) {
+            PlaybackStateHolder.updateStation(persisted)
+        }
+
+        // Bootstrap starter pack on first launch if DB is empty
         viewModelScope.launch {
             val count = repository.stationCount.first()
             if (count == 0) {
                 syncStations(500)
             }
+        }
+    }
+
+    /**
+     * Called immediately after Compose finishes rendering search results on screen
+     * to release Room's SQLite query/page cache back to the OS.
+     */
+    fun onSearchResultsRendered() {
+        viewModelScope.launch {
+            repository.clearRoomQueryCache()
         }
     }
 
@@ -139,7 +173,6 @@ class RadioViewModel(application: Application) : AndroidViewModel(application), 
         viewModelScope.launch {
             repository.clearNonFavorites()
             _displayLimit.value = 60
-            repository.trimCaches()
             System.gc()
             _syncState.value = "Cleared cached non-favorite stations."
         }
@@ -150,29 +183,39 @@ class RadioViewModel(application: Application) : AndroidViewModel(application), 
             val nextFav = !station.isFavorite
             repository.setFavorite(station, nextFav)
             PlaybackStateHolder.updateFavoriteStatus(station.stationuuid, nextFav)
+            // Keep one-shot search results in sync without retaining an open SQLite cursor
+            _searchResults.update { list ->
+                list.map { item ->
+                    if (item.stationuuid == station.stationuuid) item.copy(isFavorite = nextFav) else item
+                }
+            }
         }
     }
 
     fun playStation(station: StationEntity) {
         viewModelScope.launch {
+            val app = getApplication<Application>()
+            PlaybackPersistence.saveStation(app, station)
             repository.markRecent(station)
             PlaybackStateHolder.updateStation(station.copy(isRecent = true))
             val primaryUrl = station.urlResolved.ifBlank { station.url }
             RadioPlayerService.playStream(
-                context = getApplication(),
+                context = app,
                 url = primaryUrl,
                 fallbackUrl = station.url,
                 name = station.name,
                 country = station.country
             )
+            NightbandWidgetProvider.updateAllWidgets(app)
         }
     }
 
     fun togglePlayPause() {
+        val app = getApplication<Application>()
         val state = PlaybackStateHolder.playbackState.value
-        val station = state.currentStation ?: return
+        val station = state.currentStation ?: PlaybackPersistence.loadLastStation(app) ?: return
         if (state.isPlaying || state.isBuffering) {
-            RadioPlayerService.togglePauseResume(getApplication(), isCurrentlyPlaying = true)
+            RadioPlayerService.togglePauseResume(app, isCurrentlyPlaying = true)
         } else {
             playStation(station)
         }
@@ -182,11 +225,27 @@ class RadioViewModel(application: Application) : AndroidViewModel(application), 
         RadioPlayerService.stopPlayback(getApplication())
     }
 
+    override fun onStart(owner: LifecycleOwner) {
+        if (_displayLimit.value <= 0) {
+            _displayLimit.value = 60
+        }
+    }
+
+    override fun onStop(owner: LifecycleOwner) {
+        // Strict lifecycle-aware cleanup: drop heavy UI lists & Room query cache when backgrounded
+        // while RadioPlayerService continues audio playback uninterrupted.
+        _displayLimit.value = 0
+        viewModelScope.launch {
+            repository.clearRoomQueryCache()
+            System.gc()
+        }
+    }
+
     override fun onTrimMemory(level: Int) {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
             level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
         ) {
-            _displayLimit.value = 40
+            _displayLimit.value = if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) 0 else 30
             repository.trimCaches()
             System.gc()
         }
@@ -195,7 +254,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application), 
     override fun onConfigurationChanged(newConfig: Configuration) = Unit
 
     override fun onLowMemory() {
-        _displayLimit.value = 40
+        _displayLimit.value = 20
         repository.trimCaches()
         System.gc()
     }

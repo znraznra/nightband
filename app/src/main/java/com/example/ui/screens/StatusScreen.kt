@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -11,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.NightbandApp
 import com.example.audio.BatteryMonitor
+import com.example.service.PlaybackStateHolder
 import com.example.ui.theme.*
 import kotlinx.coroutines.delay
 
@@ -28,11 +33,12 @@ import kotlinx.coroutines.delay
 fun StatusScreen() {
     val context = LocalContext.current
     val status by BatteryMonitor.status.collectAsStateWithLifecycle()
+    val playbackState by PlaybackStateHolder.playbackState.collectAsStateWithLifecycle()
     val view = LocalView.current
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(playbackState.isPlaying) {
         while (true) {
-            BatteryMonitor.updateMetrics(context)
+            BatteryMonitor.updateMetrics(context, isAudioPlaying = playbackState.isPlaying)
             delay(2000L)
         }
     }
@@ -131,7 +137,7 @@ fun StatusScreen() {
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Battery Telemetry Card
+        // Battery & Drain Telemetry Card
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -146,7 +152,7 @@ fun StatusScreen() {
                     Icon(Icons.Outlined.BatteryChargingFull, contentDescription = null, tint = WarmGold)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Battery & Thermal",
+                        text = "Battery & Real-Time Drain",
                         style = MaterialTheme.typography.titleMedium,
                         color = NightOnCanvas
                     )
@@ -154,22 +160,92 @@ fun StatusScreen() {
 
                 HorizontalDivider(color = NightOutline)
 
+                StatusRow("Real-Time Drain Rate", status.drainRateText)
                 StatusRow("Charge Level", "${status.batteryPct}%")
                 StatusRow("Power State", if (status.isCharging) "Charging / AC" else "On Battery")
                 StatusRow("Temperature", "${status.batteryTempCelsius} °C")
-                StatusRow("Visualizer Frame Rate", "30 FPS (33ms throttle)")
-                StatusRow("ExoPlayer Buffer Cap", "2 MB (Adaptive)")
+                StatusRow("ExoPlayer Mode", "Single Shared · Network WakeLock")
+                StatusRow("Visualizer Throttle", "30 FPS (33ms · 0-alloc)")
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Background Survival Card
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = NightSurface,
+            border = BorderStroke(0.75.dp, NightOutline)
+        ) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Shield, contentDescription = null, tint = WarmGold)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Background Survival",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = NightOnCanvas
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (status.isBatteryOptimizationIgnored) {
+                            NightSuccess.copy(alpha = 0.16f)
+                        } else {
+                            WarmGoldSoft
+                        }
+                    ) {
+                        Text(
+                            text = if (status.isBatteryOptimizationIgnored) "UNRESTRICTED" else "STANDARD",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (status.isBatteryOptimizationIgnored) NightSuccess else WarmGold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "For uninterrupted overnight playback on aggressive OEM devices, set Nightband battery usage to Unrestricted.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NightOnSurfaceMuted
+                )
+
+                if (!status.isBatteryOptimizationIgnored && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            try {
+                                val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                context.startActivity(intent)
+                            } catch (_: Exception) {
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(0.75.dp, NightOutline),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = WarmGold)
+                    ) {
+                        Text("Open Battery Optimization Settings")
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
 
         Button(
             onClick = {
                 view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                 (context.applicationContext as? NightbandApp)?.repository?.trimCaches()
                 System.gc()
-                BatteryMonitor.updateMetrics(context)
+                BatteryMonitor.updateMetrics(context, isAudioPlaying = playbackState.isPlaying)
             },
             modifier = Modifier
                 .fillMaxWidth()
@@ -183,7 +259,7 @@ fun StatusScreen() {
         ) {
             Icon(Icons.Outlined.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Trim Caches & Collect Garbage")
+            Text("Trim Room & Network Caches")
         }
 
         Spacer(modifier = Modifier.height(24.dp))

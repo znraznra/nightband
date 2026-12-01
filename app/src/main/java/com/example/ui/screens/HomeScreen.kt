@@ -61,6 +61,13 @@ fun HomeScreen(
     val isFiltering = query.isNotBlank() || !selectedGenre.isNullOrBlank()
     val displayedStations = if (isFiltering) searchResults else allStations
 
+    LaunchedEffect(displayedStations, isFiltering) {
+        if (isFiltering && displayedStations.isNotEmpty()) {
+            withFrameNanos { }
+            viewModel.onSearchResultsRendered()
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()

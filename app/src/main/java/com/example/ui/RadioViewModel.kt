@@ -279,6 +279,7 @@ class RadioViewModel(application: Application) :
         }
     }
 
+    @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
             level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
@@ -291,6 +292,7 @@ class RadioViewModel(application: Application) :
 
     override fun onConfigurationChanged(newConfig: Configuration) = Unit
 
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onLowMemory() {
         _displayLimit.value = 20
         repository.trimCaches()

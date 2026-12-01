@@ -31,11 +31,12 @@ Engineered strictly for a **128 MB RAM baseline**, **Nightband** pairs a single 
 
 ## Features
 
+- **Custom Stream URLs:** Add your own `http://` or `https://` internet radio streams (MP3, AAC, OGG, Opus, FLAC, HLS `.m3u8`) via **Add URL**, with one-tap Save & Play, automatic favorites pinning, and long-press deletion.
 - **Radio Browser API & Multi-Mirror Failover:** Automatic failover across `de1`, `nl1`, `at1`, and `all` Radio Browser mirrors with compact station normalization and broken-stream filtering (`hidebroken=true`).
 - **On-Demand 500-Item Batch Sync:** Synchronize **1,500**, **2,500**, or **4,000** verified stations in 500-item HTTP + Room SQLite transactions while preserving saved favorites and listening history.
 - **Debounced Search & Quick Context Menu:**
   - **300ms Debounced Search (`distinctUntilChanged`):** Searches local Room SQLite via one-shot cursors with live Radio Browser API discovery and quick genre filter chips (`Ambient`, `Jazz`, `Lo-Fi`, `Classical`, `Chillout`, `Electronic`, `News`).
-  - **Long-Press Context Menu:** Hold any station item to quickly **Add/Remove Favorites**, **Share Station URL**, **Copy Stream URL**, or **Play Station** without navigating away.
+  - **Long-Press Context Menu:** Hold any station item to quickly **Add/Remove Favorites**, **Share Station URL**, **Copy Stream URL**, **Play Station**, or delete custom URLs without navigating away.
 - **Single Shared Media3 ExoPlayer & Lock-Screen Controls:**
   - Single shared `ExoPlayer` instance (`SharedPlayerManager`) bound to `MediaSessionService` (`RadioPlayerService`).
   - Native media player widget in the **notification drawer** (`IMPORTANCE_HIGH`) and **lock screen** with `onPlaybackResumption` and hardware/Bluetooth key routing (`MediaButtonReceiver`).
@@ -55,7 +56,7 @@ Engineered strictly for a **128 MB RAM baseline**, **Nightband** pairs a single 
 
 ## How to Use
 
-1. **Tune or Search:** Browse the starter stations, tap a quick genre chip, or type in the search bar (300ms debounced).
+1. **Tune or Search:** Browse the starter stations, tap a quick genre chip, type in the search bar (300ms debounced), or tap **Add URL** to add your own direct radio stream.
 2. **Tap to Play, Hold for Actions:** Tap any station card to start streaming in the foreground service; **long-press** any station card to favorite, copy, or share its stream URL.
 3. **Sleep & Monitor:** Tap the mini-player to open the 30 FPS visualizer and **Sleep Timer** (`15m`–`60m` with 30s fade-out), or add the **Nightband Home Screen Widget** to monitor playback and battery drain without opening the app.
 
@@ -97,11 +98,17 @@ Engineered strictly for a **128 MB RAM baseline**, **Nightband** pairs a single 
 git clone https://github.com/znraznra/nightband.git
 cd nightband
 
-# Run JVM & Robolectric unit tests
+# Run JVM unit tests
 ./gradlew :app:testDebugUnitTest
 
 # Build debug APK
 ./gradlew :app:assembleDebug
+
+# Build signed release APK (requires a keystore with alias "upload")
+export KEYSTORE_PATH=/path/to/my-upload-key.jks   # defaults to ./my-upload-key.jks
+export STORE_PASSWORD=your_store_password
+export KEY_PASSWORD=your_key_password
+./gradlew :app:assembleRelease
 ```
 
 On Windows:

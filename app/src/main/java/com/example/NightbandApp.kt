@@ -20,6 +20,7 @@ class NightbandApp : Application(), ComponentCallbacks2 {
         repository = RadioRepository(database)
     }
 
+    @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_UI_HIDDEN) {
@@ -30,6 +31,7 @@ class NightbandApp : Application(), ComponentCallbacks2 {
         }
     }
 
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onLowMemory() {
         super.onLowMemory()
         if (::repository.isInitialized) {

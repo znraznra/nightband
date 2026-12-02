@@ -77,8 +77,8 @@ object SharedPlayerManager {
             val doubleCheck = streamOkHttpClient
             if (doubleCheck != null) return doubleCheck
             return OkHttpClient.Builder()
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(25, TimeUnit.SECONDS)
+                .connectTimeout(12, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
                 .pingInterval(15, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
                 .followRedirects(true)
@@ -117,10 +117,10 @@ object SharedPlayerManager {
             )
             trackSelector = selector
 
-            // 20s-45s ahead buffer capped at 4MB RAM + fast 1.2s resume-after-rebuffer so brief
-            // screen-off cellular/Wi-Fi radio bursts do not drain the cushion or cause 3-4s stalls.
+            // 25s-60s buffer capped at 4MB RAM with 2.5s initial fill and 5.0s rebuffer recovery
+            // so real-time Icecast/AAC/HLS streams survive screen-off packet bursts without stutter loops.
             val loadControl = DefaultLoadControl.Builder()
-                .setBufferDurationsMs(20_000, 45_000, 1_000, 1_200)
+                .setBufferDurationsMs(25_000, 60_000, 2_500, 5_000)
                 .setTargetBufferBytes(4 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(false)
                 .setBackBuffer(5_000, false)
@@ -133,11 +133,12 @@ object SharedPlayerManager {
                 .setTransferListener(transferTelemetryListener)
 
             val mediaSourceFactory = DefaultMediaSourceFactory(httpDataSourceFactory)
-                .setLiveTargetOffsetMs(12_000L)
 
+            // Disable live-edge speed-ups (1.0f min/max) so ExoPlayer plays at natural rate
+            // instead of burning through its own forward buffer cushion while the screen is off.
             val liveSpeedControl = DefaultLivePlaybackSpeedControl.Builder()
-                .setFallbackMinPlaybackSpeed(0.99f)
-                .setFallbackMaxPlaybackSpeed(1.01f)
+                .setFallbackMinPlaybackSpeed(1.0f)
+                .setFallbackMaxPlaybackSpeed(1.0f)
                 .build()
 
             val player = ExoPlayer.Builder(appContext)

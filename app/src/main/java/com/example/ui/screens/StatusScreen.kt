@@ -326,9 +326,9 @@ fun StatusScreen(
                         ) {
                             Text(
                                 text = when (mode) {
-                                    StreamEngineMode.AUTO_AOSP -> "Auto\n(AOSP)"
-                                    StreamEngineMode.AOSP_MEDIA_PLAYER -> "AOSP\nOnly"
                                     StreamEngineMode.EXOPLAYER_OKHTTP -> "ExoPlayer\nOkHttp"
+                                    StreamEngineMode.AUTO_AOSP -> "Auto\n(AOSP)"
+                                    StreamEngineMode.AOSP_MEDIA_PLAYER -> "AOSP\nDirect"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 textAlign = TextAlign.Center,

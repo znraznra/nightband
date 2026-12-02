@@ -320,8 +320,8 @@ class RadioPlayerService : MediaSessionService() {
         private const val WAKE_LOCK_TAG = "com.aistudio.nightband.ntbnd:PlaybackWakeLock"
         private const val WIFI_LOCK_TAG = "com.aistudio.nightband.ntbnd:PlaybackWifiLock"
 
-        private const val STALL_WINDOW_MS = 35_000L
-        private const val STALL_THRESHOLD = 2
+        private const val STALL_WINDOW_MS = 120_000L
+        private const val STALL_THRESHOLD = 3
 
         fun playStream(
             context: Context,
@@ -354,7 +354,7 @@ class RadioPlayerService : MediaSessionService() {
                     val label = if (mode == StreamEngineMode.EXOPLAYER_OKHTTP) {
                         "ExoPlayer + OkHttp"
                     } else {
-                        "AOSP + OkHttp Proxy"
+                        "AOSP Direct"
                     }
                     PlaybackStateHolder.updateActiveEngine(label)
                 }
@@ -608,8 +608,8 @@ class RadioPlayerService : MediaSessionService() {
                 aospPlayer = aosp
                 activePlayer = aosp
                 usingExoPlayer = false
-                PlaybackStateHolder.updateActiveEngine("AOSP + OkHttp Proxy")
-                PlaybackStateHolder.recordDiagnostic("Engine -> AOSP + OkHttp Proxy")
+                PlaybackStateHolder.updateActiveEngine("AOSP Direct")
+                PlaybackStateHolder.recordDiagnostic("Engine -> AOSP Direct")
             }
 
             val next = activePlayer!!
@@ -811,7 +811,6 @@ class RadioPlayerService : MediaSessionService() {
             p.stop()
             p.clearMediaItems()
         }
-        LocalStreamProxy.stop()
         releaseScreenOffLocks()
         PlaybackStateHolder.updatePlaying(false)
         PlaybackStateHolder.updateBuffering(false)
@@ -827,8 +826,7 @@ class RadioPlayerService : MediaSessionService() {
         val text = when {
             player == null || !PlaybackPersistence.wasPlaying(this) -> "Standby"
             usingExoPlayer -> "ExoPlayer · ${player.totalBufferedDuration / 1000L}s buffered"
-            LocalStreamProxy.isRunning() -> "OkHttp Proxy · ${LocalStreamProxy.getBufferedBytes() / 1024} KB buffered"
-            else -> "AOSP Direct · Buffered"
+            else -> "AOSP Direct"
         }
         PlaybackStateHolder.updateBufferHealth(text)
     }
@@ -844,7 +842,7 @@ class RadioPlayerService : MediaSessionService() {
             }
         }
         pendingStallRunnable = runnable
-        mainHandler.postDelayed(runnable, 1_500L)
+        mainHandler.postDelayed(runnable, 4_000L)
     }
 
     private fun cancelDebouncedStallCheck() {
@@ -857,9 +855,6 @@ class RadioPlayerService : MediaSessionService() {
         lastWatchdogWallMs = SystemClock.elapsedRealtime()
         lastWatchdogCpuMs = SystemClock.uptimeMillis()
         watchdogJob = serviceScope.launch {
-            var lastBufferedPosMs = -1L
-            var staleBufferTicks = 0
-            var zeroSocketTicks = 0
             while (isActive) {
                 delay(8_000L)
                 if (!PlaybackPersistence.wasPlaying(this@RadioPlayerService)) {
@@ -889,65 +884,16 @@ class RadioPlayerService : MediaSessionService() {
                     ?.let { it.urlResolved.ifBlank { it.url } }
                 val state = player.playbackState
 
-                val stallReason: String? = if (usingExoPlayer) {
-                    val bytesRead = SharedPlayerManager.consumeTransferredBytes()
-                    val totalBufMs = player.totalBufferedDuration
-                    val bufferedPosMs = player.bufferedPosition
-
-                    if (state == Player.STATE_READY && player.isPlaying) {
-                        if (lastBufferedPosMs >= 0L && totalBufMs < 4_000L && bufferedPosMs <= lastBufferedPosMs) {
-                            staleBufferTicks++
-                        } else {
-                            staleBufferTicks = 0
-                        }
-                        if (bytesRead == 0L && totalBufMs < 10_000L) {
-                            zeroSocketTicks++
-                        } else {
-                            zeroSocketTicks = 0
-                        }
-                        lastBufferedPosMs = bufferedPosMs
-                    } else {
-                        staleBufferTicks = 0
-                        zeroSocketTicks = 0
-                        lastBufferedPosMs = -1L
-                    }
-
-                    val stuckBuffering = state == Player.STATE_BUFFERING &&
-                        player.playWhenReady &&
-                        bufferingSinceMs > 0L &&
-                        nowWall - bufferingSinceMs > 22_000L
-
-                    when {
-                        state == Player.STATE_IDLE || state == Player.STATE_ENDED -> "state=$state"
-                        stuckBuffering -> "buffering>22s"
-                        staleBufferTicks >= 2 -> "pre-stall buf=${totalBufMs}ms"
-                        zeroSocketTicks >= 3 -> "0B/24s socket"
-                        else -> null
-                    }
-                } else {
-                    val proxyRunning = LocalStreamProxy.isRunning()
-                    val proxyBytesRead = if (proxyRunning) LocalStreamProxy.consumeTransferredBytes() else 0L
-                    val proxyBufBytes = if (proxyRunning) LocalStreamProxy.getBufferedBytes() else 0
-                    if (proxyRunning && state == Player.STATE_READY && player.isPlaying) {
-                        if (proxyBytesRead == 0L && proxyBufBytes == 0) {
-                            zeroSocketTicks++
-                        } else {
-                            zeroSocketTicks = 0
-                        }
-                    } else {
-                        zeroSocketTicks = 0
-                    }
-
-                    val stuckBuffering = state == Player.STATE_BUFFERING &&
-                        player.playWhenReady &&
-                        bufferingSinceMs > 0L &&
-                        nowWall - bufferingSinceMs > 24_000L
-                    when {
-                        state == Player.STATE_IDLE || state == Player.STATE_ENDED -> "aosp state=$state"
-                        stuckBuffering -> "aosp buffering>24s"
-                        zeroSocketTicks >= 3 -> "proxy 0B/24s"
-                        else -> null
-                    }
+                // Only recover if genuinely stuck buffering > 35s or dropped to IDLE/ENDED;
+                // never cut off a stream that is actively playing or waiting out a brief network burst.
+                val stuckBuffering = state == Player.STATE_BUFFERING &&
+                    player.playWhenReady &&
+                    bufferingSinceMs > 0L &&
+                    nowWall - bufferingSinceMs > 35_000L
+                val stallReason: String? = when {
+                    state == Player.STATE_IDLE || state == Player.STATE_ENDED -> "${engineTag()} state=$state"
+                    stuckBuffering -> "${engineTag()} buffering>35s"
+                    else -> null
                 }
 
                 if (player.playWhenReady &&
@@ -956,9 +902,6 @@ class RadioPlayerService : MediaSessionService() {
                     reconnectRunnable == null &&
                     isNetworkConnected()
                 ) {
-                    staleBufferTicks = 0
-                    zeroSocketTicks = 0
-                    lastBufferedPosMs = -1L
                     Log.w("RadioPlayerService", "Watchdog recovering stalled stream ($stallReason)")
                     PlaybackStateHolder.recordDiagnostic("Watchdog restart ($stallReason)")
                     ensureForegroundStarted(activeStationName)
@@ -1522,7 +1465,6 @@ class RadioPlayerService : MediaSessionService() {
         aospPlayer?.release()
         aospPlayer = null
         activePlayer = null
-        LocalStreamProxy.stop()
         if (!PlaybackPersistence.wasPlaying(this)) {
             AudioFxManager.release()
             SharedPlayerManager.releasePlayer()

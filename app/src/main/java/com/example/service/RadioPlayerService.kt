@@ -1,5 +1,6 @@
 package com.example.service
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,6 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
@@ -541,8 +543,10 @@ class RadioPlayerService : MediaSessionService() {
     private fun startScreenOffWatchdog() {
         if (watchdogJob?.isActive == true) return
         watchdogJob = serviceScope.launch {
+            var lastBufferedPosMs = -1L
+            var staleBufferTicks = 0
             while (isActive) {
-                delay(5_000L)
+                delay(3_000L)
                 if (!PlaybackPersistence.wasPlaying(this@RadioPlayerService)) {
                     stopScreenOffWatchdog()
                     break
@@ -552,17 +556,36 @@ class RadioPlayerService : MediaSessionService() {
                 val url = activeUrl ?: PlaybackPersistence.loadLastStation(this@RadioPlayerService)
                     ?.let { it.urlResolved.ifBlank { it.url } }
                 val state = sharedPlayer.playbackState
+                val totalBufMs = sharedPlayer.totalBufferedDuration
+                val bufferedPosMs = sharedPlayer.bufferedPosition
+
+                if (state == Player.STATE_READY && sharedPlayer.isPlaying) {
+                    if (lastBufferedPosMs >= 0L && totalBufMs < 5_000L && bufferedPosMs <= lastBufferedPosMs) {
+                        staleBufferTicks++
+                    } else {
+                        staleBufferTicks = 0
+                    }
+                    lastBufferedPosMs = bufferedPosMs
+                } else {
+                    staleBufferTicks = 0
+                    lastBufferedPosMs = -1L
+                }
+
                 val stuckBuffering = state == Player.STATE_BUFFERING &&
                     bufferingSinceMs > 0L &&
-                    SystemClock.elapsedRealtime() - bufferingSinceMs > 10_000L
+                    SystemClock.elapsedRealtime() - bufferingSinceMs > 4_500L
+                val preEmptyStall = staleBufferTicks >= 2
 
-                if ((state == Player.STATE_IDLE || state == Player.STATE_ENDED || stuckBuffering) &&
+                if ((state == Player.STATE_IDLE || state == Player.STATE_ENDED || stuckBuffering || preEmptyStall) &&
                     !url.isNullOrBlank() &&
                     reconnectRunnable == null &&
                     isNetworkConnected()
                 ) {
-                    Log.w("RadioPlayerService", "Watchdog recovering stalled screen-off stream (state=$state)")
-                    PlaybackStateHolder.recordDiagnostic("Watchdog restart (state=$state)")
+                    staleBufferTicks = 0
+                    lastBufferedPosMs = -1L
+                    val reason = if (preEmptyStall) "pre-stall buf=${totalBufMs}ms" else "state=$state"
+                    Log.w("RadioPlayerService", "Watchdog recovering stalled screen-off stream ($reason)")
+                    PlaybackStateHolder.recordDiagnostic("Watchdog restart ($reason)")
                     ensureForegroundStarted(activeStationName)
                     startExoPlayback(url, activeStationName, activeCountry)
                 }
@@ -931,7 +954,10 @@ class RadioPlayerService : MediaSessionService() {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (PlaybackPersistence.wasPlaying(this@RadioPlayerService)) {
-                    PlaybackStateHolder.recordDiagnostic("Power/Doze event")
+                    val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    val idle = pm?.isDeviceIdleMode == true
+                    val saver = pm?.isPowerSaveMode == true
+                    PlaybackStateHolder.recordDiagnostic("Power/Doze (idle=$idle, saver=$saver)")
                     acquireScreenOffLocks()
                     val url = activeUrl
                     if (!sharedPlayer.isPlaying && !url.isNullOrBlank() && isNetworkConnected()) {
@@ -959,7 +985,20 @@ class RadioPlayerService : MediaSessionService() {
                 if (!PlaybackPersistence.wasPlaying(this@RadioPlayerService)) return
                 when (intent?.action) {
                     Intent.ACTION_SCREEN_OFF -> {
-                        PlaybackStateHolder.recordDiagnostic("Screen OFF")
+                        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                        val idle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) pm?.isDeviceIdleMode == true else false
+                        val saver = pm?.isPowerSaveMode == true
+                        val notifOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            ContextCompat.checkSelfPermission(
+                                this@RadioPlayerService,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) == PackageManager.PERMISSION_GRANTED
+                        } else {
+                            true
+                        }
+                        PlaybackStateHolder.recordDiagnostic(
+                            "Screen OFF (fg=$isForegroundStarted, notif=$notifOk, idle=$idle, saver=$saver)"
+                        )
                         acquireScreenOffLocks()
                         ensureForegroundStarted(activeStationName)
                         startScreenOffWatchdog()

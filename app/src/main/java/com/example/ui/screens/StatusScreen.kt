@@ -217,6 +217,22 @@ fun StatusScreen() {
                     if (notificationsGranted) "Active" else "Blocked (Enable in App Info)",
                     if (notificationsGranted) NightSuccess else NightError
                 )
+                if (!notificationsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    OutlinedButton(
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            openNotificationSettings(context)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("enable_notifications_button"),
+                        border = BorderStroke(0.75.dp, WarmGoldBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = WarmGold)
+                    ) {
+                        Text("Enable Notification Settings")
+                    }
+                }
                 StatusRow("Stream Quality Guard", playbackState.adaptiveMode.label)
                 StatusRow("Visualizer Throttle", "30 FPS (33ms · 0-alloc)")
             }
@@ -472,6 +488,28 @@ private fun openBatteryOptimizationSettings(context: android.content.Context) {
     val intents = buildList {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             add(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
+        add(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
+    }
+    for (intent in intents) {
+        try {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            return
+        } catch (_: Exception) {
+        }
+    }
+}
+
+private fun openNotificationSettings(context: android.content.Context) {
+    val packageUri = Uri.parse("package:${context.packageName}")
+    val intents = buildList {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            add(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                }
+            )
         }
         add(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
     }

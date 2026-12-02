@@ -31,9 +31,14 @@ import java.util.concurrent.atomic.AtomicInteger
  * network glitches inside the 12-second buffer cushion instead of letting ExoPlayer stall at 0ms.
  */
 @OptIn(UnstableApi::class)
-internal class RadioLoadErrorHandlingPolicy : DefaultLoadErrorHandlingPolicy(8) {
+internal class RadioLoadErrorHandlingPolicy(
+    private val resilient: Boolean = false,
+    private val isOnline: () -> Boolean = { true }
+) : DefaultLoadErrorHandlingPolicy(8) {
 
-    override fun getMinimumLoadableRetryCount(dataType: Int): Int = 8
+    // Resilient (beta) mode mirrors RadioDroid: keep retrying the load in place instead of surfacing
+    // a player error that tears the stream down. Roughly 2 minutes online or 3 minutes while offline.
+    override fun getMinimumLoadableRetryCount(dataType: Int): Int = if (resilient) 60 else 8
 
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val ex = loadErrorInfo.exception
@@ -49,6 +54,17 @@ internal class RadioLoadErrorHandlingPolicy : DefaultLoadErrorHandlingPolicy(8) 
             ex.responseCode in setOf(401, 403, 404, 410)
         ) {
             return C.TIME_UNSET
+        }
+        if (resilient) {
+            // Each retry is a real reconnect attempt, so a wrong "offline" guess only slows retries down.
+            if (!isOnline()) return 3_000L
+            return when (loadErrorInfo.errorCount) {
+                1 -> 100L
+                2 -> 250L
+                3 -> 600L
+                4 -> 1_200L
+                else -> 2_000L
+            }
         }
         return when (loadErrorInfo.errorCount) {
             1 -> 250L

@@ -46,6 +46,7 @@ Engineered strictly for a **128 MB RAM baseline**, **Nightband** pairs a single 
 - **Uninterrupted Long-Hours Background Playback:**
   - `START_STICKY` service recovery, `android:stopWithTask="false"`, and `C.WAKE_MODE_NETWORK` CPU/Wi-Fi wake locks.
   - `ConnectivityManager.NetworkCallback` auto-pause on connection drop and seamless auto-resume when network returns, plus exponential-backoff stream reconnection.
+  - **Resilient Playback (BETA, Status screen toggle, on by default):** RadioDroid-style screen-off hardening. Uses the high-performance Wi-Fi lock (the low-latency lock is inactive with the screen off), retries failed stream loads in place for about 2 minutes (3 while offline) instead of tearing the player down, and auto-resumes after a short permanent audio focus loss once no other app is playing music. Turn it off to compare against the previous behavior. Applies on the next playback start.
 - **Compact Home Screen Widget (`NightbandWidgetProvider`):** Lightweight `RemoteViews` widget displaying the current station name, live playback status, real-time battery drain rate (`mA` / `W` / `%/h`), and a one-tap Play/Pause toggle.
 - **Sleep Timer & 30 FPS Visualizer:**
   - `SleepTimerManager` fades ExoPlayer output volume smoothly over the final 30 seconds before stopping playback.

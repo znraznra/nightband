@@ -38,6 +38,7 @@ object PlaybackPersistence {
     private const val KEY_WAS_PLAYING = "was_playing"
     private const val KEY_ADAPTIVE_MODE = "adaptive_mode"
     private const val KEY_ENGINE_MODE = "stream_engine_mode_v4"
+    private const val KEY_RESILIENT_BETA = "resilient_playback_beta"
     private const val KEY_THEME_MODE = "app_theme_mode"
     private const val KEY_BANNER_DISMISSED = "restriction_banner_dismissed"
 
@@ -98,6 +99,24 @@ object PlaybackPersistence {
         } catch (_: Exception) {
             StreamEngineMode.EXOPLAYER_OKHTTP
         }
+    }
+
+    /**
+     * BETA: RadioDroid-style resilience (HIGH_PERF Wi-Fi lock, in-place load retries that wait out
+     * offline gaps, and auto-resume after a short permanent audio focus loss). On by default for
+     * beta builds, can be switched off from the Status screen to compare against the old behavior.
+     * Takes effect the next time the player service is created.
+     */
+    fun isResilientBetaEnabled(context: Context): Boolean {
+        return context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_RESILIENT_BETA, true)
+    }
+
+    fun setResilientBetaEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_RESILIENT_BETA, enabled)
+            .apply()
     }
 
     fun setRestrictionBannerDismissed(context: Context, dismissed: Boolean) {

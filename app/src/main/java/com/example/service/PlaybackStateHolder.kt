@@ -48,7 +48,7 @@ object PlaybackStateHolder {
         )
         val entry = "$stamp · $event"
         _playbackState.update { state ->
-            val updated = (listOf(entry) + state.screenOffEvents).take(10)
+            val updated = (listOf(entry) + state.screenOffEvents).take(20)
             state.copy(screenOffEvents = updated)
         }
     }

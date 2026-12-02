@@ -28,6 +28,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -91,6 +92,8 @@ class RadioPlayerService : MediaSessionService() {
     private var bufferingSinceMs = 0L
     private val recentStallTimestamps = ArrayDeque<Long>(4)
     private var degradedActiveForCurrentStation = false
+    @Volatile
+    private var isInternalRestart = false
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -218,8 +221,15 @@ class RadioPlayerService : MediaSessionService() {
                 Player.STATE_IDLE -> {
                     bufferingSinceMs = 0L
                     PlaybackStateHolder.updateBuffering(false)
-                    if (PlaybackPersistence.wasPlaying(this@RadioPlayerService)) {
-                        PlaybackStateHolder.recordDiagnostic("Player IDLE")
+                    if (!isInternalRestart && PlaybackPersistence.wasPlaying(this@RadioPlayerService)) {
+                        val pwr = sharedPlayer.playWhenReady
+                        val err = sharedPlayer.playerError?.errorCodeName ?: "none"
+                        PlaybackStateHolder.recordDiagnostic("Player IDLE (pwr=$pwr, err=$err)")
+                        val url = activeUrl ?: PlaybackPersistence.loadLastStation(this@RadioPlayerService)
+                            ?.let { it.urlResolved.ifBlank { it.url } }
+                        if (!url.isNullOrBlank() && reconnectRunnable == null && isNetworkConnected()) {
+                            scheduleIdleRecovery(url)
+                        }
                     }
                 }
             }
@@ -363,26 +373,46 @@ class RadioPlayerService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        mediaSession = MediaSession.Builder(this, sharedPlayer)
+        val sessionPlayer = object : ForwardingPlayer(sharedPlayer) {
+            override fun getAvailableCommands(): Player.Commands {
+                return super.getAvailableCommands()
+                    .buildUpon()
+                    .remove(Player.COMMAND_STOP)
+                    .build()
+            }
+
+            override fun isCommandAvailable(command: Int): Boolean {
+                if (command == Player.COMMAND_STOP) return false
+                return super.isCommandAvailable(command)
+            }
+
+            override fun stop() {
+                val caller = mediaSession?.controllerForCurrentRequest?.packageName ?: "system"
+                Log.w("RadioPlayerService", "Blocked external MediaSession stop() from $caller")
+                PlaybackStateHolder.recordDiagnostic("Blocked stop ($caller)")
+            }
+        }
+
+        mediaSession = MediaSession.Builder(this, sessionPlayer)
             .setSessionActivity(sessionPendingIntent)
             .setCallback(object : MediaSession.Callback {
                 override fun onConnect(
                     session: MediaSession,
                     controller: MediaSession.ControllerInfo
                 ): MediaSession.ConnectionResult {
+                    val baseCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+                        .buildUpon()
+                        .remove(Player.COMMAND_STOP)
                     if (session.isMediaNotificationController(controller)) {
-                        val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
-                            .buildUpon()
+                        baseCommands
                             .remove(Player.COMMAND_SEEK_TO_PREVIOUS)
                             .remove(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
                             .remove(Player.COMMAND_SEEK_TO_NEXT)
                             .remove(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
-                            .build()
-                        return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                            .setAvailablePlayerCommands(playerCommands)
-                            .build()
                     }
-                    return MediaSession.ConnectionResult.AcceptedResultBuilder(session).build()
+                    return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                        .setAvailablePlayerCommands(baseCommands.build())
+                        .build()
                 }
 
                 override fun onPlaybackResumption(
@@ -436,6 +466,9 @@ class RadioPlayerService : MediaSessionService() {
         // Never allow MediaSessionService to drop foreground priority while user still intends live playback
         // (for instance during transient screen-off socket stalls or reconnects).
         val keepForeground = startInForegroundRequired || PlaybackPersistence.wasPlaying(this)
+        if (keepForeground && sharedPlayer.mediaItemCount > 0) {
+            isForegroundStarted = true
+        }
         super.onUpdateNotification(session, keepForeground)
     }
 
@@ -572,11 +605,13 @@ class RadioPlayerService : MediaSessionService() {
                 }
 
                 val stuckBuffering = state == Player.STATE_BUFFERING &&
+                    sharedPlayer.playWhenReady &&
                     bufferingSinceMs > 0L &&
-                    SystemClock.elapsedRealtime() - bufferingSinceMs > 4_500L
+                    SystemClock.elapsedRealtime() - bufferingSinceMs > 12_000L
                 val preEmptyStall = staleBufferTicks >= 2
 
-                if ((state == Player.STATE_IDLE || state == Player.STATE_ENDED || stuckBuffering || preEmptyStall) &&
+                if (sharedPlayer.playWhenReady &&
+                    (state == Player.STATE_IDLE || state == Player.STATE_ENDED || stuckBuffering || preEmptyStall) &&
                     !url.isNullOrBlank() &&
                     reconnectRunnable == null &&
                     isNetworkConnected()
@@ -718,7 +753,7 @@ class RadioPlayerService : MediaSessionService() {
     }
 
     private fun ensureForegroundStarted(stationName: String) {
-        if (!isForegroundStarted || sharedPlayer.mediaItemCount == 0 || !sharedPlayer.isPlaying) {
+        if (!isForegroundStarted) {
             try {
                 val notification = createBootstrapNotification(stationName)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -762,13 +797,39 @@ class RadioPlayerService : MediaSessionService() {
         PlaybackStateHolder.updateBuffering(true)
 
         val mediaItem = buildMediaItem(url, name, country)
-        sharedPlayer.apply {
-            setMediaItem(mediaItem)
-            volume = PlaybackStateHolder.playbackState.value.volume
-            prepare()
-            playWhenReady = true
+        isInternalRestart = true
+        try {
+            sharedPlayer.apply {
+                if (playbackState != Player.STATE_IDLE) {
+                    stop()
+                }
+                setMediaItem(mediaItem)
+                volume = PlaybackStateHolder.playbackState.value.volume
+                prepare()
+                playWhenReady = true
+            }
+        } finally {
+            isInternalRestart = false
         }
         NightbandWidgetProvider.updateAllWidgets(this)
+    }
+
+    private fun scheduleIdleRecovery(url: String) {
+        cancelScheduledReconnect()
+        val runnable = Runnable {
+            reconnectRunnable = null
+            if (PlaybackPersistence.wasPlaying(this@RadioPlayerService) &&
+                sharedPlayer.playbackState == Player.STATE_IDLE &&
+                isNetworkConnected()
+            ) {
+                acquireScreenOffLocks()
+                ensureForegroundStarted(activeStationName)
+                PlaybackStateHolder.recordDiagnostic("Fast IDLE recovery")
+                startExoPlayback(url, activeStationName, activeCountry)
+            }
+        }
+        reconnectRunnable = runnable
+        mainHandler.postDelayed(runnable, 600L)
     }
 
     private fun scheduleReconnect() {

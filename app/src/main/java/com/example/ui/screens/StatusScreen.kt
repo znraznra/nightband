@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -198,7 +199,9 @@ fun StatusScreen() {
                         "Standby (Paused)" to NightOnSurfaceMuted
                 }
 
-                val notificationsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val nm = context.getSystemService(NotificationManager::class.java)
+                val notificationsEnabled = nm?.areNotificationsEnabled() ?: true
+                val notificationsGranted = notificationsEnabled && if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     ContextCompat.checkSelfPermission(
                         context,
                         Manifest.permission.POST_NOTIFICATIONS
@@ -217,7 +220,7 @@ fun StatusScreen() {
                     if (notificationsGranted) "Active" else "Blocked (Enable in App Info)",
                     if (notificationsGranted) NightSuccess else NightError
                 )
-                if (!notificationsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (!notificationsGranted) {
                     OutlinedButton(
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)

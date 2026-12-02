@@ -17,6 +17,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -36,9 +37,12 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import com.example.MainActivity
 import com.example.NightbandApp
 import com.example.R
@@ -266,7 +270,8 @@ class RadioPlayerService : MediaSessionService() {
 
     companion object {
         const val NOTIFICATION_ID = 1001
-        const val CHANNEL_ID = "nightband_playback_channel"
+        const val CHANNEL_ID = "nightband_media_playback_v2"
+        private const val LEGACY_CHANNEL_ID = "nightband_playback_channel"
         const val ACTION_PLAY = "com.example.action.PLAY"
         const val ACTION_PAUSE = "com.example.action.PAUSE"
         const val ACTION_RESUME = "com.example.action.RESUME"
@@ -373,6 +378,13 @@ class RadioPlayerService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val customStopCommand = SessionCommand(ACTION_STOP, Bundle.EMPTY)
+        val stopButton = CommandButton.Builder()
+            .setDisplayName("Stop")
+            .setIconResId(R.drawable.ic_media_stop)
+            .setSessionCommand(customStopCommand)
+            .build()
+
         val sessionPlayer = object : ForwardingPlayer(sharedPlayer) {
             override fun getAvailableCommands(): Player.Commands {
                 return super.getAvailableCommands()
@@ -386,6 +398,43 @@ class RadioPlayerService : MediaSessionService() {
                 return super.isCommandAvailable(command)
             }
 
+            override fun pause() {
+                PlaybackPersistence.savePlayingIntent(this@RadioPlayerService, false)
+                wasPlayingBeforeNetworkLoss = false
+                cancelScheduledReconnect()
+                stopScreenOffWatchdog()
+                fallbackLookupJob?.cancel()
+                super.pause()
+                releaseScreenOffLocks()
+                NightbandWidgetProvider.updateAllWidgets(this@RadioPlayerService)
+            }
+
+            override fun play() {
+                PlaybackPersistence.savePlayingIntent(this@RadioPlayerService, true)
+                acquireScreenOffLocks()
+                startScreenOffWatchdog()
+                if (mediaItemCount == 0 || playbackState == Player.STATE_IDLE) {
+                    val last = PlaybackPersistence.loadLastStation(this@RadioPlayerService)
+                    val resumeUrl = activeUrl ?: last?.let { it.urlResolved.ifBlank { it.url } }
+                    val resumeName = if (activeUrl != null) activeStationName else (last?.name ?: activeStationName)
+                    val resumeCountry = if (activeUrl != null) activeCountry else (last?.country ?: activeCountry)
+                    if (!resumeUrl.isNullOrBlank()) {
+                        activeUrl = resumeUrl
+                        activeStationName = resumeName
+                        activeCountry = resumeCountry
+                        ensureForegroundStarted(resumeName)
+                        startExoPlayback(resumeUrl, resumeName, resumeCountry)
+                        return
+                    }
+                }
+                ensureForegroundStarted(activeStationName)
+                if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
+                    super.prepare()
+                }
+                super.play()
+                NightbandWidgetProvider.updateAllWidgets(this@RadioPlayerService)
+            }
+
             override fun stop() {
                 val caller = mediaSession?.controllerForCurrentRequest?.packageName ?: "system"
                 Log.w("RadioPlayerService", "Blocked external MediaSession stop() from $caller")
@@ -395,6 +444,7 @@ class RadioPlayerService : MediaSessionService() {
 
         mediaSession = MediaSession.Builder(this, sessionPlayer)
             .setSessionActivity(sessionPendingIntent)
+            .setCustomLayout(listOf(stopButton))
             .setCallback(object : MediaSession.Callback {
                 override fun onConnect(
                     session: MediaSession,
@@ -410,9 +460,27 @@ class RadioPlayerService : MediaSessionService() {
                             .remove(Player.COMMAND_SEEK_TO_NEXT)
                             .remove(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
                     }
+                    val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                        .buildUpon()
+                        .add(customStopCommand)
+                        .build()
                     return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                         .setAvailablePlayerCommands(baseCommands.build())
+                        .setAvailableSessionCommands(sessionCommands)
                         .build()
+                }
+
+                override fun onCustomCommand(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                    customCommand: SessionCommand,
+                    args: Bundle
+                ): ListenableFuture<SessionResult> {
+                    if (customCommand.customAction == ACTION_STOP) {
+                        performExplicitStop()
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                    }
+                    return super.onCustomCommand(session, controller, customCommand, args)
                 }
 
                 override fun onPlaybackResumption(
@@ -555,22 +623,27 @@ class RadioPlayerService : MediaSessionService() {
                 }
             }
             ACTION_STOP -> {
-                PlaybackPersistence.savePlayingIntent(this, false)
-                wasPlayingBeforeNetworkLoss = false
-                cancelScheduledReconnect()
-                stopScreenOffWatchdog()
-                fallbackLookupJob?.cancel()
-                sharedPlayer.stop()
-                releaseScreenOffLocks()
-                PlaybackStateHolder.updatePlaying(false)
-                PlaybackStateHolder.updateBuffering(false)
-                NightbandWidgetProvider.updateAllWidgets(this)
-                isForegroundStarted = false
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                performExplicitStop()
             }
         }
         return START_STICKY
+    }
+
+    private fun performExplicitStop() {
+        PlaybackPersistence.savePlayingIntent(this, false)
+        wasPlayingBeforeNetworkLoss = false
+        cancelScheduledReconnect()
+        stopScreenOffWatchdog()
+        fallbackLookupJob?.cancel()
+        sharedPlayer.stop()
+        sharedPlayer.clearMediaItems()
+        releaseScreenOffLocks()
+        PlaybackStateHolder.updatePlaying(false)
+        PlaybackStateHolder.updateBuffering(false)
+        NightbandWidgetProvider.updateAllWidgets(this)
+        isForegroundStarted = false
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun startScreenOffWatchdog() {
@@ -579,7 +652,7 @@ class RadioPlayerService : MediaSessionService() {
             var lastBufferedPosMs = -1L
             var staleBufferTicks = 0
             while (isActive) {
-                delay(3_000L)
+                delay(8_000L)
                 if (!PlaybackPersistence.wasPlaying(this@RadioPlayerService)) {
                     stopScreenOffWatchdog()
                     break
@@ -593,7 +666,7 @@ class RadioPlayerService : MediaSessionService() {
                 val bufferedPosMs = sharedPlayer.bufferedPosition
 
                 if (state == Player.STATE_READY && sharedPlayer.isPlaying) {
-                    if (lastBufferedPosMs >= 0L && totalBufMs < 5_000L && bufferedPosMs <= lastBufferedPosMs) {
+                    if (lastBufferedPosMs >= 0L && totalBufMs < 4_000L && bufferedPosMs <= lastBufferedPosMs) {
                         staleBufferTicks++
                     } else {
                         staleBufferTicks = 0
@@ -607,7 +680,7 @@ class RadioPlayerService : MediaSessionService() {
                 val stuckBuffering = state == Player.STATE_BUFFERING &&
                     sharedPlayer.playWhenReady &&
                     bufferingSinceMs > 0L &&
-                    SystemClock.elapsedRealtime() - bufferingSinceMs > 9_500L
+                    SystemClock.elapsedRealtime() - bufferingSinceMs > 22_000L
                 val preEmptyStall = staleBufferTicks >= 2
 
                 if (sharedPlayer.playWhenReady &&
@@ -875,17 +948,19 @@ class RadioPlayerService : MediaSessionService() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager?.deleteNotificationChannel(LEGACY_CHANNEL_ID)
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 getString(R.string.notification_channel_name),
-                NotificationManager.IMPORTANCE_HIGH
+                NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = getString(R.string.notification_channel_description)
                 setSound(null, null)
                 enableVibration(false)
+                setShowBadge(false)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
-            val manager = getSystemService(NotificationManager::class.java)
             manager?.createNotificationChannel(channel)
         }
     }
@@ -908,9 +983,10 @@ class RadioPlayerService : MediaSessionService() {
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOnlyAlertOnce(true)
             .setSilent(true)
             .setOngoing(true)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
     }
 

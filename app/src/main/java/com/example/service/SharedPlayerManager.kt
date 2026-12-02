@@ -7,7 +7,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLivePlaybackSpeedControl
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -15,6 +15,9 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
+import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 
 /**
  * Owns a single, shared ExoPlayer instance across the application process to guarantee
@@ -68,19 +71,26 @@ object SharedPlayerManager {
             )
             trackSelector = selector
 
-            // Keep socket reads active every few seconds (12-18s buffer within 3MB RAM cap) so Wi-Fi/NAT
-            // doesn't go idle, and fail fast at 10s on half-open sockets before the buffer runs dry.
+            // Target 15s-30s stream buffer capped at 3MB RAM so 128kbps Icecast/MP3 streams survive
+            // screen-off radio scheduling without starving or exceeding the 128MB baseline budget.
             val loadControl = DefaultLoadControl.Builder()
-                .setBufferDurationsMs(12_000, 18_000, 1_500, 3_500)
+                .setBufferDurationsMs(15_000, 30_000, 1_500, 3_500)
                 .setTargetBufferBytes(3 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(false)
                 .build()
 
-            val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent("NightbandRadio/1.0 (Android; Media3)")
-                .setConnectTimeoutMs(8_000)
-                .setReadTimeoutMs(20_000)
-                .setAllowCrossProtocolRedirects(true)
+            val streamOkHttpClient = OkHttpClient.Builder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .pingInterval(15, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .connectionPool(ConnectionPool(2, 2, TimeUnit.MINUTES))
+                .build()
+
+            val httpDataSourceFactory = OkHttpDataSource.Factory(streamOkHttpClient)
+                .setUserAgent("NightbandRadio/1.0 (Android; Media3; OkHttp)")
 
             val mediaSourceFactory = DefaultMediaSourceFactory(httpDataSourceFactory)
                 .setLiveTargetOffsetMs(4_000L)

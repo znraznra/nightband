@@ -710,12 +710,10 @@ class RadioPlayerService : MediaSessionService() {
         try {
             if (wifiLock == null) {
                 val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                val lockMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                } else {
-                    @Suppress("DEPRECATION")
-                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
-                }
+                // FULL_LOW_LATENCY is only active while the app is foreground AND the screen is on,
+                // so it does nothing for a screen-off radio. HIGH_PERF stays active with the screen off.
+                @Suppress("DEPRECATION")
+                val lockMode = WifiManager.WIFI_MODE_FULL_HIGH_PERF
                 wifiLock = wm?.createWifiLock(lockMode, "Nightband::PlaybackWifiLock")?.apply {
                     setReferenceCounted(false)
                 }

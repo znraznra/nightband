@@ -487,6 +487,10 @@ private fun openBatteryOptimizationSettings(context: android.content.Context) {
     val packageUri = Uri.parse("package:${context.packageName}")
     val intents = buildList {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val pm = context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+            if (pm?.isIgnoringBatteryOptimizations(context.packageName) == false) {
+                add(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri))
+            }
             add(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         }
         add(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))

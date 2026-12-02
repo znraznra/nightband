@@ -9,6 +9,12 @@ enum class AdaptiveBitrateMode(val label: String) {
     HIGH_QUALITY("HQ Only")
 }
 
+enum class StreamEngineMode(val label: String, val shortLabel: String) {
+    AUTO_AOSP("Auto (AOSP Native)", "AOSP NATIVE"),
+    AOSP_MEDIA_PLAYER("AOSP MediaPlayer", "AOSP ONLY"),
+    EXOPLAYER_OKHTTP("ExoPlayer + OkHttp", "EXOPLAYER")
+}
+
 /**
  * Ultra-lightweight SharedPreferences store for the active/last station so the
  * Home Screen widget, lock-screen resumption, adaptive mode, and START_STICKY recovery
@@ -25,6 +31,7 @@ object PlaybackPersistence {
     private const val KEY_BITRATE = "last_bitrate"
     private const val KEY_WAS_PLAYING = "was_playing"
     private const val KEY_ADAPTIVE_MODE = "adaptive_mode"
+    private const val KEY_ENGINE_MODE = "stream_engine_mode"
     private const val KEY_BANNER_DISMISSED = "restriction_banner_dismissed"
 
     fun saveStation(context: Context, station: StationEntity) {
@@ -66,6 +73,23 @@ object PlaybackPersistence {
             AdaptiveBitrateMode.valueOf(raw ?: AdaptiveBitrateMode.AUTO.name)
         } catch (_: Exception) {
             AdaptiveBitrateMode.AUTO
+        }
+    }
+
+    fun saveEngineMode(context: Context, mode: StreamEngineMode) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_ENGINE_MODE, mode.name)
+            .apply()
+    }
+
+    fun loadEngineMode(context: Context): StreamEngineMode {
+        val raw = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_ENGINE_MODE, StreamEngineMode.AUTO_AOSP.name)
+        return try {
+            StreamEngineMode.valueOf(raw ?: StreamEngineMode.AUTO_AOSP.name)
+        } catch (_: Exception) {
+            StreamEngineMode.AUTO_AOSP
         }
     }
 

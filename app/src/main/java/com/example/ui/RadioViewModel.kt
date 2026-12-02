@@ -14,6 +14,7 @@ import com.example.service.PlaybackPersistence
 import com.example.service.PlaybackStateHolder
 import com.example.service.RadioPlayerService
 import com.example.service.SharedPlayerManager
+import com.example.service.StreamEngineMode
 import com.example.widget.NightbandWidgetProvider
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -175,7 +176,6 @@ class RadioViewModel(application: Application) :
         viewModelScope.launch {
             repository.clearNonFavorites()
             _displayLimit.value = 60
-            System.gc()
             _syncState.value = "Cleared cached non-favorite stations."
         }
     }
@@ -282,6 +282,11 @@ class RadioViewModel(application: Application) :
         )
     }
 
+    fun setStreamEngineMode(mode: StreamEngineMode) {
+        val app = getApplication<Application>()
+        RadioPlayerService.switchEngine(app, mode)
+    }
+
     fun restoreHqStream() {
         RadioPlayerService.restoreHqStream(getApplication())
     }
@@ -298,7 +303,6 @@ class RadioViewModel(application: Application) :
         _displayLimit.value = 0
         viewModelScope.launch {
             repository.clearRoomQueryCache()
-            System.gc()
         }
     }
 
@@ -309,7 +313,6 @@ class RadioViewModel(application: Application) :
         ) {
             _displayLimit.value = if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) 0 else 30
             repository.trimCaches()
-            System.gc()
         }
     }
 
@@ -319,7 +322,6 @@ class RadioViewModel(application: Application) :
     override fun onLowMemory() {
         _displayLimit.value = 20
         repository.trimCaches()
-        System.gc()
     }
 
     override fun onCleared() {

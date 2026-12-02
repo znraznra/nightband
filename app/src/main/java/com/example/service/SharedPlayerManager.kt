@@ -7,6 +7,9 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLivePlaybackSpeedControl
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -18,6 +21,7 @@ import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Owns a single, shared ExoPlayer instance across the application process to guarantee
@@ -44,6 +48,25 @@ object SharedPlayerManager {
     @Volatile
     private var audioEffectsActive: Boolean = false
 
+    private val streamBytesTransferred = AtomicLong(0L)
+
+    @OptIn(UnstableApi::class)
+    private val transferTelemetryListener = object : TransferListener {
+        override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+        override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+        override fun onBytesTransferred(
+            source: DataSource,
+            dataSpec: DataSpec,
+            isNetwork: Boolean,
+            bytesTransferred: Int
+        ) {
+            if (isNetwork && bytesTransferred > 0) {
+                streamBytesTransferred.addAndGet(bytesTransferred.toLong())
+            }
+        }
+        override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+    }
+
     @OptIn(UnstableApi::class)
     fun getOrCreatePlayer(context: Context): ExoPlayer {
         val existing = sharedPlayer
@@ -59,6 +82,7 @@ object SharedPlayerManager {
 
             val appContext = context.applicationContext
             currentMode = PlaybackPersistence.loadAdaptiveMode(appContext)
+            streamBytesTransferred.set(0L)
 
             val meter = DefaultBandwidthMeter.Builder(appContext)
                 .setResetOnNetworkTypeChange(true)
@@ -91,6 +115,7 @@ object SharedPlayerManager {
 
             val httpDataSourceFactory = OkHttpDataSource.Factory(streamOkHttpClient)
                 .setUserAgent("NightbandRadio/1.0 (Android; Media3; OkHttp)")
+                .setTransferListener(transferTelemetryListener)
 
             val mediaSourceFactory = DefaultMediaSourceFactory(httpDataSourceFactory)
                 .setLiveTargetOffsetMs(4_000L)
@@ -123,6 +148,8 @@ object SharedPlayerManager {
             return player
         }
     }
+
+    fun consumeTransferredBytes(): Long = streamBytesTransferred.getAndSet(0L)
 
     fun setAdaptiveConstraints(mode: AdaptiveBitrateMode, degradedConnection: Boolean = false) {
         currentMode = mode
@@ -171,6 +198,7 @@ object SharedPlayerManager {
             sharedPlayer = null
             trackSelector = null
             bandwidthMeter = null
+            streamBytesTransferred.set(0L)
         }
     }
 }

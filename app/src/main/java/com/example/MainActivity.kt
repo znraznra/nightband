@@ -57,7 +57,6 @@ class MainActivity : ComponentActivity(), ComponentCallbacks2 {
         super.onTrimMemory(level)
         if (level >= TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_UI_HIDDEN) {
             (application as? NightbandApp)?.repository?.trimCaches()
-            System.gc()
         }
     }
 
@@ -65,6 +64,5 @@ class MainActivity : ComponentActivity(), ComponentCallbacks2 {
     override fun onLowMemory() {
         super.onLowMemory()
         (application as? NightbandApp)?.repository?.trimCaches()
-        System.gc()
     }
 }

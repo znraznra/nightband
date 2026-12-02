@@ -23,6 +23,7 @@ class NightbandApp : Application(), ComponentCallbacks2 {
         repository = RadioRepository(database)
         AudioFxManager.init(this)
         PlaybackStateHolder.updateAdaptiveStatus(mode = PlaybackPersistence.loadAdaptiveMode(this))
+        PlaybackStateHolder.updateEngineMode(PlaybackPersistence.loadEngineMode(this))
     }
 
     @Suppress("DEPRECATION")
@@ -32,7 +33,6 @@ class NightbandApp : Application(), ComponentCallbacks2 {
             if (::repository.isInitialized) {
                 repository.trimCaches()
             }
-            System.gc()
         }
     }
 
@@ -42,7 +42,6 @@ class NightbandApp : Application(), ComponentCallbacks2 {
         if (::repository.isInitialized) {
             repository.trimCaches()
         }
-        System.gc()
     }
 
     companion object {

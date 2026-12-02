@@ -15,6 +15,8 @@ data class PlaybackState(
     val sleepFadeFactor: Float = 1.0f,
     val volume: Float = 1.0f,
     val adaptiveMode: AdaptiveBitrateMode = AdaptiveBitrateMode.AUTO,
+    val engineMode: StreamEngineMode = StreamEngineMode.AUTO_AOSP,
+    val activeEngineLabel: String = "AOSP MediaPlayer",
     val activeBitrateKbps: Int = 0,
     val isFallbackActive: Boolean = false,
     val abrStatusNote: String? = null,
@@ -93,6 +95,14 @@ object PlaybackStateHolder {
         }
     }
 
+    fun updateEngineMode(mode: StreamEngineMode) {
+        _playbackState.update { it.copy(engineMode = mode) }
+    }
+
+    fun updateActiveEngine(label: String) {
+        _playbackState.update { it.copy(activeEngineLabel = label) }
+    }
+
     fun updateFavoriteStatus(uuid: String, isFavorite: Boolean) {
         _playbackState.update { state ->
             val current = state.currentStation
@@ -153,9 +163,11 @@ object PlaybackStateHolder {
 
     fun clearSession() {
         val currentMode = _playbackState.value.adaptiveMode
+        val currentEngineMode = _playbackState.value.engineMode
         val currentUserVol = _playbackState.value.userVolume
         _playbackState.value = PlaybackState(
             adaptiveMode = currentMode,
+            engineMode = currentEngineMode,
             userVolume = currentUserVol,
             volume = currentUserVol
         )

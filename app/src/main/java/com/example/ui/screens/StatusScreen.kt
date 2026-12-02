@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,6 +32,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -41,11 +43,14 @@ import com.example.NightbandApp
 import com.example.R
 import com.example.audio.BatteryMonitor
 import com.example.service.PlaybackStateHolder
+import com.example.service.StreamEngineMode
 import com.example.ui.theme.*
 import kotlinx.coroutines.delay
 
 @Composable
-fun StatusScreen() {
+fun StatusScreen(
+    onEngineModeSelected: (StreamEngineMode) -> Unit = {}
+) {
     val context = LocalContext.current
     val status by BatteryMonitor.status.collectAsStateWithLifecycle()
     val playbackState by PlaybackStateHolder.playbackState.collectAsStateWithLifecycle()
@@ -236,8 +241,102 @@ fun StatusScreen() {
                         Text("Enable Notification Settings")
                     }
                 }
+                StatusRow("Active Engine", playbackState.activeEngineLabel, WarmGold)
                 StatusRow("Stream Quality Guard", playbackState.adaptiveMode.label)
                 StatusRow("Visualizer Throttle", "30 FPS (33ms · 0-alloc)")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Playback Engine Selector Card
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("playback_engine_card"),
+            shape = RoundedCornerShape(16.dp),
+            color = NightSurface,
+            border = BorderStroke(0.75.dp, NightOutline)
+        ) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Outlined.Tune, contentDescription = null, tint = WarmGold)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.playback_engine_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = NightOnCanvas
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = WarmGoldSoft
+                    ) {
+                        Text(
+                            text = playbackState.engineMode.shortLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = WarmGold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.playback_engine_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NightOnSurfaceMuted
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StreamEngineMode.entries.forEach { mode ->
+                        val selected = playbackState.engineMode == mode
+                        OutlinedButton(
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                onEngineModeSelected(mode)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("engine_mode_${mode.name.lowercase()}"),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            border = BorderStroke(
+                                if (selected) 1.25.dp else 0.75.dp,
+                                if (selected) WarmGold else NightOutline
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (selected) WarmGoldSoft else NightSurfaceElevated,
+                                contentColor = if (selected) WarmGold else NightOnSurfaceMuted
+                            )
+                        ) {
+                            Text(
+                                text = when (mode) {
+                                    StreamEngineMode.AUTO_AOSP -> "Auto\n(AOSP)"
+                                    StreamEngineMode.AOSP_MEDIA_PLAYER -> "AOSP\nOnly"
+                                    StreamEngineMode.EXOPLAYER_OKHTTP -> "ExoPlayer\nOkHttp"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -446,7 +545,6 @@ fun StatusScreen() {
             onClick = {
                 view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                 (context.applicationContext as? NightbandApp)?.repository?.trimCaches()
-                System.gc()
                 BatteryMonitor.updateMetrics(context, isAudioPlaying = playbackState.isPlaying)
             },
             modifier = Modifier

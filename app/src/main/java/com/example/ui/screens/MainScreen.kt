@@ -400,7 +400,9 @@ fun MainScreen(viewModel: RadioViewModel) {
             composable(Screen.Favorites.route) { FavoritesScreen(viewModel, showMessage) }
             composable(Screen.Recent.route) { RecentScreen(viewModel, showMessage) }
             composable(Screen.Sync.route) { SyncScreen(viewModel) }
-            composable(Screen.Status.route) { StatusScreen() }
+            composable(Screen.Status.route) {
+                StatusScreen(onEngineModeSelected = viewModel::setStreamEngineMode)
+            }
         }
 
         if (showPlayerSheet) {

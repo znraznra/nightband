@@ -95,12 +95,26 @@ object AudioFxManager {
         PlaybackStateHolder.updateUserVolume(savedVol)
     }
 
+    private var pendingSessionId: Int = 0
+
     @Synchronized
     fun attachToSession(context: Context, audioSessionId: Int) {
         if (appContext == null) {
             init(context)
         }
         if (audioSessionId <= 0) return
+        pendingSessionId = audioSessionId
+
+        // Strictly lazy DSP: do not instantiate hardware audio effects unless the user
+        // actually turned Equalizer FX ON, keeping raw USAGE_MEDIA output untouched.
+        if (!_state.value.fxEnabled) {
+            if (currentSessionId != 0 || equalizer != null) {
+                releaseDspOnly()
+            }
+            _state.update { it.copy(attachedSessionId = audioSessionId) }
+            return
+        }
+
         if (currentSessionId == audioSessionId && equalizer != null) {
             applyCurrentSettingsToDsp()
             return
@@ -173,8 +187,21 @@ object AudioFxManager {
     fun setFxEnabled(enabled: Boolean) {
         _state.update { it.copy(fxEnabled = enabled) }
         SharedPlayerManager.setAudioEffectsActive(enabled)
+        ensureDspMatchesFxState()
         applyCurrentSettingsToDsp()
         persist()
+    }
+
+    private fun ensureDspMatchesFxState() {
+        val ctx = appContext ?: return
+        val sid = if (pendingSessionId > 0) pendingSessionId else _state.value.attachedSessionId
+        if (_state.value.fxEnabled) {
+            if (sid > 0 && equalizer == null) {
+                attachToSession(ctx, sid)
+            }
+        } else {
+            releaseDspOnly()
+        }
     }
 
     fun selectPreset(index: Int) {
@@ -184,6 +211,7 @@ object AudioFxManager {
         if (safeIdx == presets.lastIndex) {
             _state.update { it.copy(selectedPresetIndex = safeIdx, fxEnabled = true) }
             SharedPlayerManager.setAudioEffectsActive(true)
+            ensureDspMatchesFxState()
             applyCurrentSettingsToDsp()
             persist()
             return
@@ -212,6 +240,7 @@ object AudioFxManager {
             )
         }
         SharedPlayerManager.setAudioEffectsActive(shouldEnable)
+        ensureDspMatchesFxState()
         applyCurrentSettingsToDsp()
         persist()
     }
@@ -232,6 +261,7 @@ object AudioFxManager {
             )
         }
         SharedPlayerManager.setAudioEffectsActive(true)
+        ensureDspMatchesFxState()
         applyCurrentSettingsToDsp()
         persist()
     }
@@ -246,6 +276,7 @@ object AudioFxManager {
             )
         }
         SharedPlayerManager.setAudioEffectsActive(true)
+        ensureDspMatchesFxState()
         applyCurrentSettingsToDsp()
         persist()
     }
@@ -260,6 +291,7 @@ object AudioFxManager {
             )
         }
         SharedPlayerManager.setAudioEffectsActive(true)
+        ensureDspMatchesFxState()
         applyCurrentSettingsToDsp()
         persist()
     }
@@ -274,6 +306,7 @@ object AudioFxManager {
             )
         }
         SharedPlayerManager.setAudioEffectsActive(true)
+        ensureDspMatchesFxState()
         applyCurrentSettingsToDsp()
         persist()
     }
@@ -298,7 +331,7 @@ object AudioFxManager {
             )
         }
         SharedPlayerManager.setAudioEffectsActive(false)
-        applyCurrentSettingsToDsp()
+        ensureDspMatchesFxState()
         persist()
     }
 

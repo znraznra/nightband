@@ -7,6 +7,7 @@ import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
@@ -18,12 +19,17 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.TrackGroupArray
 import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection
+import androidx.media3.exoplayer.upstream.Allocator
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
@@ -75,11 +81,16 @@ object SharedPlayerManager {
      * before unmuting initial playback (and up to 6 seconds after any mid-stream rebuffer),
      * while gracefully starting early if a live HLS playlist plateaus below 12 seconds
      * or hits a 14-second wall-clock preload cap.
+     *
+     * Note: Media3's [LoadControl] declares most lifecycle methods as Java `default` methods
+     * (throwing IllegalStateException if unimplemented), so every active method MUST be
+     * explicitly forwarded rather than relying on Kotlin's `by delegate`.
      */
     @OptIn(UnstableApi::class)
-    private class PreloadCushionLoadControl(
-        private val delegate: DefaultLoadControl
-    ) : LoadControl by delegate {
+    internal class PreloadCushionLoadControl(
+        private val delegate: DefaultLoadControl,
+        private val clockMs: () -> Long = { SystemClock.elapsedRealtime() }
+    ) : LoadControl {
 
         private var waitStartMs: Long = 0L
         private var lastGrowthMs: Long = 0L
@@ -92,13 +103,50 @@ object SharedPlayerManager {
             peakBufferedUs = 0L
         }
 
+        override fun onPrepared(playerId: PlayerId) {
+            delegate.onPrepared(playerId)
+        }
+
+        override fun onTracksSelected(
+            parameters: LoadControl.Parameters,
+            trackGroups: TrackGroupArray,
+            trackSelections: Array<ExoTrackSelection>
+        ) {
+            delegate.onTracksSelected(parameters, trackGroups, trackSelections)
+        }
+
+        override fun onStopped(playerId: PlayerId) {
+            delegate.onStopped(playerId)
+        }
+
+        override fun onReleased(playerId: PlayerId) {
+            delegate.onReleased(playerId)
+        }
+
+        override fun getAllocator(): Allocator = delegate.allocator
+
+        override fun getBackBufferDurationUs(playerId: PlayerId): Long =
+            delegate.getBackBufferDurationUs(playerId)
+
+        override fun retainBackBufferFromKeyframe(playerId: PlayerId): Boolean =
+            delegate.retainBackBufferFromKeyframe(playerId)
+
+        override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean =
+            delegate.shouldContinueLoading(parameters)
+
+        override fun shouldContinuePreloading(
+            timeline: Timeline,
+            mediaPeriodId: MediaSource.MediaPeriodId,
+            bufferedDurationUs: Long
+        ): Boolean = delegate.shouldContinuePreloading(timeline, mediaPeriodId, bufferedDurationUs)
+
         @Synchronized
         override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
             if (!delegate.shouldStartPlayback(parameters)) {
                 return false
             }
 
-            val nowMs = SystemClock.elapsedRealtime()
+            val nowMs = clockMs()
             val bufferedUs = parameters.bufferedDurationUs
             val targetUs = if (parameters.rebuffering) 6_000_000L else 12_000_000L
             val maxWaitMs = if (parameters.rebuffering) 7_500L else 14_000L

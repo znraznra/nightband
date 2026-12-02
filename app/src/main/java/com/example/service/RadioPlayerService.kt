@@ -571,31 +571,41 @@ class RadioPlayerService : MediaSessionService() {
 
         isInternalRestart = true
         try {
-            if (useExo) {
-                aospPlayer?.let { oldAosp ->
-                    oldAosp.removeListener(playerListener)
-                    oldAosp.release()
-                }
-                aospPlayer = null
+            var resolvedExo = useExo
+            if (resolvedExo) {
+                try {
+                    aospPlayer?.let { oldAosp ->
+                        oldAosp.removeListener(playerListener)
+                        oldAosp.release()
+                    }
+                    aospPlayer = null
 
-                val exo = SharedPlayerManager.getOrCreatePlayer(this).also { player ->
-                    player.removeListener(playerListener)
-                    player.addListener(playerListener)
-                    player.volume = PlaybackStateHolder.playbackState.value.volume
-                }
-                val adaptiveMode = PlaybackPersistence.loadAdaptiveMode(this)
-                SharedPlayerManager.setAudioEffectsActive(AudioFxManager.state.value.fxEnabled)
-                SharedPlayerManager.setAdaptiveConstraints(
-                    mode = adaptiveMode,
-                    degradedConnection = adaptiveMode == AdaptiveBitrateMode.LOW_BANDWIDTH || degradedActiveForCurrentStation
-                )
+                    val exo = SharedPlayerManager.getOrCreatePlayer(this).also { player ->
+                        player.removeListener(playerListener)
+                        player.addListener(playerListener)
+                        player.volume = PlaybackStateHolder.playbackState.value.volume
+                    }
+                    val adaptiveMode = PlaybackPersistence.loadAdaptiveMode(this)
+                    SharedPlayerManager.setAudioEffectsActive(AudioFxManager.state.value.fxEnabled)
+                    SharedPlayerManager.setAdaptiveConstraints(
+                        mode = adaptiveMode,
+                        degradedConnection = adaptiveMode == AdaptiveBitrateMode.LOW_BANDWIDTH || degradedActiveForCurrentStation
+                    )
 
-                exoPlayer = exo
-                activePlayer = exo
-                usingExoPlayer = true
-                PlaybackStateHolder.updateActiveEngine("ExoPlayer + OkHttp")
-                PlaybackStateHolder.recordDiagnostic("Engine -> ExoPlayer + OkHttp")
-            } else {
+                    exoPlayer = exo
+                    activePlayer = exo
+                    usingExoPlayer = true
+                    PlaybackStateHolder.updateActiveEngine("ExoPlayer + OkHttp")
+                    PlaybackStateHolder.recordDiagnostic("Engine -> ExoPlayer + OkHttp")
+                } catch (t: Throwable) {
+                    Log.e("RadioPlayerService", "ExoPlayer init failed; falling back to AOSP Direct", t)
+                    PlaybackStateHolder.recordDiagnostic("Exo init failed (${t.javaClass.simpleName}) -> AOSP")
+                    SharedPlayerManager.releasePlayer()
+                    exoPlayer = null
+                    resolvedExo = false
+                }
+            }
+            if (!resolvedExo) {
                 exoPlayer?.let { oldExo ->
                     oldExo.removeListener(playerListener)
                 }

@@ -78,8 +78,8 @@ object SharedPlayerManager {
 
             val httpDataSourceFactory = DefaultHttpDataSource.Factory()
                 .setUserAgent("NightbandRadio/1.0 (Android; Media3)")
-                .setConnectTimeoutMs(10_000)
-                .setReadTimeoutMs(10_000)
+                .setConnectTimeoutMs(8_000)
+                .setReadTimeoutMs(8_000)
                 .setAllowCrossProtocolRedirects(true)
 
             val mediaSourceFactory = DefaultMediaSourceFactory(httpDataSourceFactory)

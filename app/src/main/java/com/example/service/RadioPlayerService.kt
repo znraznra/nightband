@@ -607,7 +607,7 @@ class RadioPlayerService : MediaSessionService() {
                 val stuckBuffering = state == Player.STATE_BUFFERING &&
                     sharedPlayer.playWhenReady &&
                     bufferingSinceMs > 0L &&
-                    SystemClock.elapsedRealtime() - bufferingSinceMs > 12_000L
+                    SystemClock.elapsedRealtime() - bufferingSinceMs > 9_500L
                 val preEmptyStall = staleBufferTicks >= 2
 
                 if (sharedPlayer.playWhenReady &&
@@ -907,6 +907,8 @@ class RadioPlayerService : MediaSessionService() {
             .setContentText("Streaming live audio…")
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentIntent(pendingIntent)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setSilent(true)
             .setOngoing(true)
@@ -1049,6 +1051,17 @@ class RadioPlayerService : MediaSessionService() {
                         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
                         val idle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) pm?.isDeviceIdleMode == true else false
                         val saver = pm?.isPowerSaveMode == true
+                        val nm = getSystemService(NotificationManager::class.java)
+                        val nmEnabled = nm?.areNotificationsEnabled() ?: true
+                        val sysNotif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            try {
+                                nm?.activeNotifications?.any { it.id == NOTIFICATION_ID } == true
+                            } catch (_: Exception) {
+                                false
+                            }
+                        } else {
+                            true
+                        }
                         val notifOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             ContextCompat.checkSelfPermission(
                                 this@RadioPlayerService,
@@ -1057,8 +1070,9 @@ class RadioPlayerService : MediaSessionService() {
                         } else {
                             true
                         }
+                        val bufMs = sharedPlayer.totalBufferedDuration
                         PlaybackStateHolder.recordDiagnostic(
-                            "Screen OFF (fg=$isForegroundStarted, notif=$notifOk, idle=$idle, saver=$saver)"
+                            "Screen OFF (fg=$isForegroundStarted, sysNotif=$sysNotif, notif=$notifOk/$nmEnabled, idle=$idle, saver=$saver, buf=${bufMs}ms)"
                         )
                         acquireScreenOffLocks()
                         ensureForegroundStarted(activeStationName)

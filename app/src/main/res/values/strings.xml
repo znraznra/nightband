@@ -40,5 +40,5 @@
     <string name="banner_restriction_warning">Background data or battery may be restricted when screen is off.</string>
     <string name="banner_fix_action">Fix</string>
     <string name="playback_engine_title">Playback Engine</string>
-    <string name="playback_engine_desc">ExoPlayer + OkHttp (recommended) holds a 25–60s steady buffer cushion at natural 1.0x speed to ride out screen-off network bursts. Auto and AOSP Direct route standard streams to Android\'s system media daemon.</string>
+    <string name="playback_engine_desc">Auto (AOSP) routes standard streams through Android\'s system media daemon to survive screen-off throttling, with automatic ExoPlayer + OkHttp fallback for HLS and expanded 1.5–4.0s PCM buffering.</string>
 </resources>

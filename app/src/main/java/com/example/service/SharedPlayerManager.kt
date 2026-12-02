@@ -2,6 +2,7 @@ package com.example.service
 
 import android.content.Context
 import android.os.Looper
+import android.os.Process
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -13,15 +14,25 @@ import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLivePlaybackSpeedControl
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
+import java.net.InetAddress
+import java.net.Socket
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import javax.net.SocketFactory
 
 /**
  * Owns a single, shared ExoPlayer instance across the application process to guarantee
@@ -52,6 +63,7 @@ object SharedPlayerManager {
     private var streamOkHttpClient: OkHttpClient? = null
 
     private val streamBytesTransferred = AtomicLong(0L)
+    private val streamThreadCounter = AtomicInteger(0)
 
     @OptIn(UnstableApi::class)
     private val transferTelemetryListener = object : TransferListener {
@@ -70,13 +82,71 @@ object SharedPlayerManager {
         override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
     }
 
+    /**
+     * Configures TCP_NODELAY and a 64 KB receive window on streaming sockets so bursts
+     * arriving after screen-off radio wake-ups can be drained quickly without stall loops.
+     */
+    private class StreamSocketFactory : SocketFactory() {
+        private val delegate = getDefault()
+
+        private fun tune(socket: Socket): Socket {
+            try {
+                socket.tcpNoDelay = true
+                if (socket.receiveBufferSize < 64 * 1024) {
+                    socket.receiveBufferSize = 64 * 1024
+                }
+            } catch (_: Exception) {
+            }
+            return socket
+        }
+
+        override fun createSocket(): Socket = tune(delegate.createSocket())
+
+        override fun createSocket(host: String?, port: Int): Socket =
+            tune(delegate.createSocket(host, port))
+
+        override fun createSocket(
+            host: String?,
+            port: Int,
+            localHost: InetAddress?,
+            localPort: Int
+        ): Socket = tune(delegate.createSocket(host, port, localHost, localPort))
+
+        override fun createSocket(host: InetAddress?, port: Int): Socket =
+            tune(delegate.createSocket(host, port))
+
+        override fun createSocket(
+            address: InetAddress?,
+            port: Int,
+            localAddress: InetAddress?,
+            localPort: Int
+        ): Socket = tune(delegate.createSocket(address, port, localAddress, localPort))
+    }
+
     fun getStreamOkHttpClient(): OkHttpClient {
         val existing = streamOkHttpClient
         if (existing != null) return existing
         synchronized(this) {
             val doubleCheck = streamOkHttpClient
             if (doubleCheck != null) return doubleCheck
+            val streamExecutor = Executors.newCachedThreadPool { runnable ->
+                Thread(
+                    {
+                        try {
+                            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+                        } catch (_: Exception) {
+                        }
+                        runnable.run()
+                    },
+                    "NightbandOkHttp-${streamThreadCounter.incrementAndGet()}"
+                ).apply {
+                    priority = (Thread.MAX_PRIORITY - 1).coerceIn(Thread.MIN_PRIORITY, Thread.MAX_PRIORITY)
+                    isDaemon = true
+                }
+            }
             return OkHttpClient.Builder()
+                .dispatcher(Dispatcher(streamExecutor))
+                .socketFactory(StreamSocketFactory())
                 .connectTimeout(12, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
                 .pingInterval(15, TimeUnit.SECONDS)
@@ -86,6 +156,31 @@ object SharedPlayerManager {
                 .connectionPool(ConnectionPool(2, 2, TimeUnit.MINUTES))
                 .build()
                 .also { streamOkHttpClient = it }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun createAudioBufferedRenderersFactory(appContext: Context): DefaultRenderersFactory {
+        return object : DefaultRenderersFactory(appContext) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioOutputPlaybackParams: Boolean
+            ): AudioSink {
+                // Expand AudioTrack's PCM buffer to 1.5s–4.0s (~280–750 KB native memory) so
+                // brief screen-off CPU frequency drops do not trigger false STATE_BUFFERING stalls.
+                val bufferSizeProvider = DefaultAudioTrackBufferSizeProvider.Builder()
+                    .setMinPcmBufferDurationUs(1_500_000)
+                    .setMaxPcmBufferDurationUs(4_000_000)
+                    .setPcmBufferMultiplicationFactor(4)
+                    .build()
+
+                return DefaultAudioSink.Builder(context)
+                    .setAudioTrackBufferSizeProvider(bufferSizeProvider)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioOutputPlaybackParams)
+                    .build()
+            }
         }
     }
 
@@ -117,12 +212,12 @@ object SharedPlayerManager {
             )
             trackSelector = selector
 
-            // 25s-60s buffer capped at 4MB RAM with 2.5s initial fill and 5.0s rebuffer recovery
-            // so real-time Icecast/AAC/HLS streams survive screen-off packet bursts without stutter loops.
+            // 20s-60s buffer capped at 4MB RAM with fast 1.5s initial fill & 1.5s rebuffer recovery
+            // (prioritizing time thresholds) so live 1.0x streams resume quickly without long silences.
             val loadControl = DefaultLoadControl.Builder()
-                .setBufferDurationsMs(25_000, 60_000, 2_500, 5_000)
+                .setBufferDurationsMs(20_000, 60_000, 1_500, 1_500)
                 .setTargetBufferBytes(4 * 1024 * 1024)
-                .setPrioritizeTimeOverSizeThresholds(false)
+                .setPrioritizeTimeOverSizeThresholds(true)
                 .setBackBuffer(5_000, false)
                 .build()
 
@@ -141,7 +236,9 @@ object SharedPlayerManager {
                 .setFallbackMaxPlaybackSpeed(1.0f)
                 .build()
 
-            val player = ExoPlayer.Builder(appContext)
+            val renderersFactory = createAudioBufferedRenderersFactory(appContext)
+
+            val player = ExoPlayer.Builder(appContext, renderersFactory)
                 .setLooper(Looper.getMainLooper())
                 .setTrackSelector(selector)
                 .setMediaSourceFactory(mediaSourceFactory)

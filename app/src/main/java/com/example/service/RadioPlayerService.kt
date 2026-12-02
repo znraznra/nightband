@@ -204,7 +204,12 @@ class RadioPlayerService : MediaSessionService() {
                     }
                     PlaybackStateHolder.updateBuffering(true)
                     if (hasStartedCurrentStream) {
-                        PlaybackStateHolder.recordDiagnostic("Rebuffering (${engineTag()})")
+                        val bufDetail = if (usingExoPlayer) {
+                            "Exo, buf=${exoPlayer?.totalBufferedDuration ?: 0L}ms"
+                        } else {
+                            "AOSP"
+                        }
+                        PlaybackStateHolder.recordDiagnostic("Rebuffering ($bufDetail)")
                         scheduleDebouncedStallCheck()
                     }
                 }
@@ -320,7 +325,7 @@ class RadioPlayerService : MediaSessionService() {
         private const val WAKE_LOCK_TAG = "com.aistudio.nightband.ntbnd:PlaybackWakeLock"
         private const val WIFI_LOCK_TAG = "com.aistudio.nightband.ntbnd:PlaybackWifiLock"
 
-        private const val STALL_WINDOW_MS = 120_000L
+        private const val STALL_WINDOW_MS = 180_000L
         private const val STALL_THRESHOLD = 3
 
         fun playStream(
@@ -842,7 +847,7 @@ class RadioPlayerService : MediaSessionService() {
             }
         }
         pendingStallRunnable = runnable
-        mainHandler.postDelayed(runnable, 4_000L)
+        mainHandler.postDelayed(runnable, 15_000L)
     }
 
     private fun cancelDebouncedStallCheck() {
@@ -996,8 +1001,12 @@ class RadioPlayerService : MediaSessionService() {
         try {
             if (wifiLock == null) {
                 val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                @Suppress("DEPRECATION")
-                val lockMode = WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                val lockMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
                 wifiLock = wm?.createWifiLock(lockMode, WIFI_LOCK_TAG)?.apply {
                     setReferenceCounted(false)
                 }

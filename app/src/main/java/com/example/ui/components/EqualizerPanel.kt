@@ -3,8 +3,8 @@ package com.example.ui.components
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -27,6 +27,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -46,11 +47,11 @@ fun EqualizerPanel(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Master FX Toggle + Reset Header
+        // Master FX Toggle + Reset Header Card
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = NightCanvas,
+            shape = RoundedCornerShape(22.dp),
+            color = NightSurface,
             border = BorderStroke(
                 0.75.dp,
                 if (fxState.fxEnabled) WarmGoldBorder else NightOutline
@@ -59,7 +60,7 @@ fun EqualizerPanel(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -67,13 +68,21 @@ fun EqualizerPanel(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Tune,
-                        contentDescription = null,
-                        tint = if (fxState.fxEnabled) WarmGold else NightOnSurfaceMuted,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(if (fxState.fxEnabled) WarmGoldSoft else NightSurfaceElevated),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = null,
+                            tint = if (fxState.fxEnabled) WarmGold else NightOnSurfaceMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(
                             text = stringResource(R.string.eq_master_toggle),
@@ -116,7 +125,7 @@ fun EqualizerPanel(
                     },
                     modifier = Modifier.testTag("eq_master_switch"),
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = NightCanvas,
+                        checkedThumbColor = NightOnAccent,
                         checkedTrackColor = WarmGold,
                         uncheckedThumbColor = NightOnSurfaceMuted,
                         uncheckedTrackColor = NightSurfaceElevated
@@ -141,21 +150,21 @@ fun EqualizerPanel(
                     label = {
                         Text(
                             text = preset.name,
-                            style = MaterialTheme.typography.labelMedium
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium)
                         )
                     },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = FilterChipDefaults.filterChipColors(
-                        containerColor = NightCanvas,
-                        labelColor = NightOnSurfaceMuted,
-                        selectedContainerColor = WarmGoldSoft,
-                        selectedLabelColor = WarmGold
+                        containerColor = NightSurface,
+                        labelColor = NightOnCanvas,
+                        selectedContainerColor = NightChipSelectedBg,
+                        selectedLabelColor = NightChipSelectedFg
                     ),
                     border = FilterChipDefaults.filterChipBorder(
                         enabled = true,
                         selected = selected,
                         borderColor = NightOutline,
-                        selectedBorderColor = WarmGoldBorder
+                        selectedBorderColor = NightChipSelectedBg
                     ),
                     modifier = Modifier.testTag("eq_preset_${preset.name.lowercase().replace(" ", "_")}")
                 )
@@ -165,21 +174,28 @@ fun EqualizerPanel(
         // 5-Band Graphic Equalizer Console
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = NightCanvas,
+            shape = RoundedCornerShape(24.dp),
+            color = NightSurface,
             border = BorderStroke(0.75.dp, NightOutline)
         ) {
-            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "${fxState.bandCount}-BAND GRAPHIC EQ",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = WarmGold
-                    )
+                    Column {
+                        Text(
+                            text = "${fxState.bandCount}-BAND EQUALIZER",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = WarmGold
+                        )
+                        Text(
+                            text = "Acoustic Contour",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = NightOnCanvas
+                        )
+                    }
                     Text(
                         text = "${fxState.minBandLevelMb / 100} dB to +${fxState.maxBandLevelMb / 100} dB",
                         style = MaterialTheme.typography.labelSmall,
@@ -187,7 +203,7 @@ fun EqualizerPanel(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -215,17 +231,23 @@ fun EqualizerPanel(
             }
         }
 
-        // Bass Boost, Virtualizer, Loudness & Master Volume Sliders
+        // Bass Boost, Virtualizer, Loudness Boost & Output Volume Sliders
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = NightCanvas,
+            shape = RoundedCornerShape(24.dp),
+            color = NightSurface,
             border = BorderStroke(0.75.dp, NightOutline)
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Text(
+                    text = "DYNAMICS & OUTPUT",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = WarmGold
+                )
+
                 EffectSliderRow(
                     icon = Icons.Outlined.GraphicEq,
                     label = stringResource(R.string.eq_bass_boost),
@@ -319,7 +341,6 @@ private fun VerticalEqBandSlider(
                 },
             contentAlignment = Alignment.Center
         ) {
-            // Vertical track background
             Box(
                 modifier = Modifier
                     .width(6.dp)
@@ -328,7 +349,6 @@ private fun VerticalEqBandSlider(
                     .background(NightSurfaceElevated)
             )
 
-            // Center 0 dB tick
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -338,7 +358,6 @@ private fun VerticalEqBandSlider(
                     .background(NightOutline)
             )
 
-            // Active fill from 0 dB line or bottom
             val barColor = if (enabled) WarmGold else NightOnSurfaceMuted.copy(alpha = 0.55f)
             val fillBottomFraction = minOf(fraction, zeroFraction)
             val fillTopFraction = maxOf(fraction, zeroFraction)
@@ -353,7 +372,6 @@ private fun VerticalEqBandSlider(
                     .background(barColor)
             )
 
-            // Thumb
             val thumbOffsetDp = (fraction * 110f).dp
             Box(
                 modifier = Modifier

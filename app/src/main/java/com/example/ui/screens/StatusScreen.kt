@@ -2,35 +2,42 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BatteryChargingFull
-import androidx.compose.material.icons.outlined.CellTower
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,22 +47,32 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.NightbandApp
-import com.example.R
 import com.example.audio.BatteryMonitor
+import com.example.service.AdaptiveBitrateMode
+import com.example.service.AppThemeMode
 import com.example.service.PlaybackStateHolder
 import com.example.service.StreamEngineMode
+import com.example.ui.RadioViewModel
+import com.example.ui.components.DotMatrixEmblem
 import com.example.ui.theme.*
 import kotlinx.coroutines.delay
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StatusScreen(
-    onEngineModeSelected: (StreamEngineMode) -> Unit = {}
+    viewModel: RadioViewModel,
+    onShowMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val status by BatteryMonitor.status.collectAsStateWithLifecycle()
     val playbackState by PlaybackStateHolder.playbackState.collectAsStateWithLifecycle()
+    val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val totalCount by viewModel.totalStationCount.collectAsStateWithLifecycle()
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    var showSyncSheet by remember { mutableStateOf(false) }
+    var showTelemetryDetails by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -80,494 +97,677 @@ fun StatusScreen(
     val withinBudget = status.heapUsedMb <= status.baselineBudgetMb
     val budgetColor = if (withinBudget) NightSuccess else NightError
 
+    val nm = context.getSystemService(NotificationManager::class.java)
+    val notificationsEnabled = nm?.areNotificationsEnabled() ?: true
+    val notificationsGranted = notificationsEnabled && if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    } else {
+        true
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(NightCanvas)
+            .background(Color.Transparent)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
     ) {
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = "TELEMETRY",
-            style = MaterialTheme.typography.labelMedium,
-            color = WarmGold
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = "Power & Memory",
-            style = MaterialTheme.typography.headlineLarge,
-            color = NightOnCanvas
-        )
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        // 128MB RAM Budget Card
-        Surface(
+        // Header: Dot-matrix icon beside stacked PREFERENCES / Settings
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = NightSurface,
-            border = BorderStroke(0.75.dp, NightOutline)
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.padding(18.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Memory, contentDescription = null, tint = WarmGold)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "128MB RAM Baseline",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = NightOnCanvas
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = budgetColor.copy(alpha = 0.16f)
-                    ) {
-                        Text(
-                            text = if (withinBudget) "OPTIMAL" else "HIGH",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = budgetColor,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    Text(
-                        text = "${status.heapUsedMb} MB",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = WarmGold
-                    )
-                    Text(
-                        text = "of ${status.baselineBudgetMb} MB target · Native ${status.nativeHeapMb} MB",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = NightOnSurfaceMuted
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                LinearProgressIndicator(
-                    progress = { ramFraction },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp),
-                    color = budgetColor,
-                    trackColor = NightSurfaceElevated
+            DotMatrixEmblem(modifier = Modifier.size(44.dp))
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "PREFERENCES",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = WarmGold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                Text(
+                    text = "Settings",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = NightOnCanvas,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // 1. APPEARANCE (Theme Mode: Light | Dark | OLED — Typography intentionally hidden)
+        SettingsGroupCard(title = "APPEARANCE") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Theme Mode",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = NightOnCanvas
+                )
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = NightSurfaceElevated
+                ) {
+                    Row(modifier = Modifier.padding(3.dp)) {
+                        AppThemeMode.entries.forEach { mode ->
+                            val selected = mode == themeMode
+                            Surface(
+                                shape = RoundedCornerShape(15.dp),
+                                color = if (selected) WarmGold else Color.Transparent,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(15.dp))
+                                    .clickable {
+                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                        viewModel.setThemeMode(mode)
+                                    }
+                                    .testTag("theme_mode_${mode.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (selected) NightOnAccent else NightOnSurfaceMuted,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Battery & Drain Telemetry Card
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = NightSurface,
-            border = BorderStroke(0.75.dp, NightOutline)
-        ) {
+        // 2. STREAMING & BACKGROUND
+        SettingsGroupCard(title = "STREAMING & BACKGROUND") {
             Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("playback_engine_card"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.BatteryChargingFull, contentDescription = null, tint = WarmGold)
-                    Spacer(modifier = Modifier.width(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "Battery & Real-Time Drain",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = "Playback Engine",
+                        style = MaterialTheme.typography.bodyLarge,
                         color = NightOnCanvas
                     )
-                }
-
-                HorizontalDivider(color = NightOutline)
-
-                val (guardValue, guardColor) = when {
-                    playbackState.cpuWakeLockActive && playbackState.wifiLockActive ->
-                        "CPU + Wi-Fi Locked" to NightSuccess
-                    playbackState.cpuWakeLockActive ->
-                        "CPU Locked" to WarmGold
-                    playbackState.isPlaying || playbackState.isBuffering ->
-                        "Unlocked" to NightError
-                    else ->
-                        "Standby (Paused)" to NightOnSurfaceMuted
-                }
-
-                val nm = context.getSystemService(NotificationManager::class.java)
-                val notificationsEnabled = nm?.areNotificationsEnabled() ?: true
-                val notificationsGranted = notificationsEnabled && if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.POST_NOTIFICATIONS
-                    ) == PackageManager.PERMISSION_GRANTED
-                } else {
-                    true
-                }
-
-                StatusRow("Real-Time Drain Rate", status.drainRateText)
-                StatusRow("Charge Level", "${status.batteryPct}%")
-                StatusRow("Power State", if (status.isCharging) "Charging / AC" else "On Battery")
-                StatusRow("Temperature", "${status.batteryTempCelsius} °C")
-                StatusRow("Screen-Off Guard", guardValue, guardColor)
-                StatusRow(
-                    "Media Notification",
-                    if (notificationsGranted) "Active" else "Blocked (Enable in App Info)",
-                    if (notificationsGranted) NightSuccess else NightError
-                )
-                if (!notificationsGranted) {
-                    OutlinedButton(
-                        onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                            openNotificationSettings(context)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("enable_notifications_button"),
-                        border = BorderStroke(0.75.dp, WarmGoldBorder),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = WarmGold)
-                    ) {
-                        Text("Enable Notification Settings")
-                    }
-                }
-                StatusRow("Active Engine", playbackState.activeEngineLabel, WarmGold)
-                StatusRow("Buffer Cushion", playbackState.bufferHealthText)
-                StatusRow("Stream Quality Guard", playbackState.adaptiveMode.label)
-                StatusRow("Visualizer Throttle", "30 FPS (33ms · 0-alloc)")
-            }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Playback Engine Selector Card
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("playback_engine_card"),
-            shape = RoundedCornerShape(16.dp),
-            color = NightSurface,
-            border = BorderStroke(0.75.dp, NightOutline)
-        ) {
-            Column(modifier = Modifier.padding(18.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Outlined.Tune, contentDescription = null, tint = WarmGold)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.playback_engine_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = NightOnCanvas
-                        )
-                    }
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = WarmGoldSoft
                     ) {
                         Text(
                             text = playbackState.engineMode.shortLabel,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = WarmGold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = stringResource(R.string.playback_engine_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NightOnSurfaceMuted
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     StreamEngineMode.entries.forEach { mode ->
                         val selected = playbackState.engineMode == mode
-                        OutlinedButton(
-                            onClick = {
-                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                onEngineModeSelected(mode)
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("engine_mode_${mode.name.lowercase()}"),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) WarmGoldSoft else NightSurfaceElevated,
                             border = BorderStroke(
-                                if (selected) 1.25.dp else 0.75.dp,
+                                if (selected) 1.dp else 0.75.dp,
                                 if (selected) WarmGold else NightOutline
                             ),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = if (selected) WarmGoldSoft else NightSurfaceElevated,
-                                contentColor = if (selected) WarmGold else NightOnSurfaceMuted
-                            )
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 44.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                    viewModel.setStreamEngineMode(mode)
+                                }
+                                .testTag("engine_mode_${mode.name.lowercase()}")
                         ) {
-                            Text(
-                                text = when (mode) {
-                                    StreamEngineMode.EXOPLAYER_OKHTTP -> "ExoPlayer\nOkHttp"
-                                    StreamEngineMode.AUTO_AOSP -> "Auto\n(AOSP)"
-                                    StreamEngineMode.AOSP_MEDIA_PLAYER -> "AOSP\nDirect"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = when (mode) {
+                                        StreamEngineMode.EXOPLAYER_OKHTTP -> "Exo+OkHttp"
+                                        StreamEngineMode.AUTO_AOSP -> "Auto"
+                                        StreamEngineMode.AOSP_MEDIA_PLAYER -> "AOSP Direct"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) WarmGold else NightOnSurfaceMuted,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = NightOutline, thickness = 0.75.dp)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Preload Cushion",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = NightOnCanvas
+                )
+                Text(
+                    text = playbackState.bufferHealthText.ifBlank { "12s Silent Buffer" },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = NightOnSurfaceMuted
+                )
+            }
+
+            HorizontalDivider(color = NightOutline, thickness = 0.75.dp)
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Stream Quality Guard",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = NightOnCanvas
+                    )
+                    Text(
+                        text = playbackState.adaptiveMode.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = NightOnSurfaceMuted
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AdaptiveBitrateMode.entries.forEach { mode ->
+                        val selected = playbackState.adaptiveMode == mode
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) WarmGoldSoft else NightSurfaceElevated,
+                            border = BorderStroke(
+                                if (selected) 1.dp else 0.75.dp,
+                                if (selected) WarmGold else NightOutline
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 40.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                    viewModel.setAdaptiveBitrateMode(mode)
+                                }
+                                .testTag("settings_abr_${mode.name.lowercase()}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) WarmGold else NightOnSurfaceMuted,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = NightOutline, thickness = 0.75.dp)
+
+            // Background Survival
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable {
+                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        openBatteryOptimizationSettings(context)
+                    }
+                    .padding(vertical = 4.dp)
+                    .testTag("battery_survival_card"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Background Survival",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = NightOnCanvas
+                    )
+                    Text(
+                        text = if (status.isBatteryOptimizationIgnored) {
+                            "Unrestricted for screen-off playback"
+                        } else {
+                            "Tap to allow unrestricted background battery"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NightOnSurfaceMuted
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (status.isBatteryOptimizationIgnored) {
+                        NightSuccess.copy(alpha = 0.18f)
+                    } else {
+                        WarmGoldSoft
+                    },
+                    modifier = Modifier.testTag("battery_optimization_button")
+                ) {
+                    Text(
+                        text = if (status.isBatteryOptimizationIgnored) "UNRESTRICTED" else "STANDARD",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (status.isBatteryOptimizationIgnored) NightSuccess else WarmGold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
+            HorizontalDivider(color = NightOutline, thickness = 0.75.dp)
+
+            // Unrestricted Data
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable {
+                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        openUnrestrictedDataSettings(context)
+                    }
+                    .padding(vertical = 4.dp)
+                    .testTag("unrestricted_data_card"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Unrestricted Data",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = NightOnCanvas
+                    )
+                    Text(
+                        text = if (status.isBackgroundDataUnrestricted) {
+                            "Allowed under Data Saver"
+                        } else {
+                            "Tap to open mobile data usage settings"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NightOnSurfaceMuted
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (status.isBackgroundDataUnrestricted) {
+                        NightSuccess.copy(alpha = 0.18f)
+                    } else {
+                        NightError.copy(alpha = 0.18f)
+                    },
+                    modifier = Modifier.testTag("unrestricted_data_button")
+                ) {
+                    Text(
+                        text = if (status.isBackgroundDataUnrestricted) "UNRESTRICTED" else "RESTRICTED",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (status.isBackgroundDataUnrestricted) NightSuccess else NightError,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
+            if (!notificationsGranted) {
+                HorizontalDivider(color = NightOutline, thickness = 0.75.dp)
+                OutlinedButton(
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        openNotificationSettings(context)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 46.dp)
+                        .testTag("enable_notifications_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(0.75.dp, WarmGoldBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = WarmGold)
+                ) {
+                    Icon(Icons.Outlined.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Enable Media Notification")
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // 3. LIBRARY & TELEMETRY
+        SettingsGroupCard(title = "LIBRARY & TELEMETRY") {
+            // Sync Stations -> opens SyncScreen bottom sheet
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable {
+                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        showSyncSheet = true
+                    }
+                    .padding(vertical = 4.dp)
+                    .testTag("settings_sync_row"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(
+                        imageVector = Icons.Outlined.CloudSync,
+                        contentDescription = null,
+                        tint = WarmGold,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Sync Stations",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = NightOnCanvas
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "$totalCount cached",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = NightOnSurfaceMuted
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Outlined.ChevronRight,
+                        contentDescription = "Open station sync",
+                        tint = NightOnSurfaceMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            HorizontalDivider(color = NightOutline, thickness = 0.75.dp)
+
+            // System Telemetry & Log expandable row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable {
+                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        showTelemetryDetails = !showTelemetryDetails
+                    }
+                    .padding(vertical = 4.dp)
+                    .testTag("settings_telemetry_row"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(
+                        imageVector = Icons.Outlined.Memory,
+                        contentDescription = null,
+                        tint = WarmGold,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "System Telemetry & Log",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = NightOnCanvas
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "${status.heapUsedMb} / ${status.baselineBudgetMb} MB RAM",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = budgetColor
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = if (showTelemetryDetails) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = "Toggle telemetry details",
+                        tint = NightOnSurfaceMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = showTelemetryDetails) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // 128MB RAM progress gauge
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = NightSurfaceElevated
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "128MB RAM Baseline",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = NightOnCanvas
+                                )
+                                Text(
+                                    text = "${status.heapUsedMb} MB · Native ${status.nativeHeapMb} MB",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NightOnSurfaceMuted
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            LinearProgressIndicator(
+                                progress = { ramFraction },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp),
+                                color = budgetColor,
+                                trackColor = NightOutline
                             )
                         }
                     }
-                }
-            }
-        }
 
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Guided Card 1: Unrestricted Background Data Access
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("unrestricted_data_card"),
-            shape = RoundedCornerShape(16.dp),
-            color = NightSurface,
-            border = BorderStroke(
-                0.75.dp,
-                if (status.isBackgroundDataUnrestricted) NightOutline else WarmGoldBorder
-            )
-        ) {
-            Column(modifier = Modifier.padding(18.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Outlined.CellTower, contentDescription = null, tint = WarmGold)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.unrestricted_data_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = NightOnCanvas
-                        )
+                    // Battery & Screen-Off telemetry metrics
+                    val (guardValue, guardColor) = when {
+                        playbackState.cpuWakeLockActive && playbackState.wifiLockActive ->
+                            "CPU + Wi-Fi Locked" to NightSuccess
+                        playbackState.cpuWakeLockActive ->
+                            "CPU Locked" to WarmGold
+                        playbackState.isPlaying || playbackState.isBuffering ->
+                            "Unlocked" to NightError
+                        else ->
+                            "Standby (Paused)" to NightOnSurfaceMuted
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
+
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (status.isBackgroundDataUnrestricted) {
-                            NightSuccess.copy(alpha = 0.16f)
-                        } else {
-                            NightError.copy(alpha = 0.16f)
-                        }
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = NightSurfaceElevated
                     ) {
-                        Text(
-                            text = if (status.isBackgroundDataUnrestricted) "UNRESTRICTED" else "RESTRICTED",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (status.isBackgroundDataUnrestricted) NightSuccess else NightError,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = stringResource(R.string.unrestricted_data_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NightOnSurfaceMuted
-                )
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedButton(
-                        onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                            openUnrestrictedDataSettings(context)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("unrestricted_data_button"),
-                        border = BorderStroke(
-                            0.75.dp,
-                            if (status.isBackgroundDataUnrestricted) NightOutline else WarmGoldBorder
-                        ),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = WarmGold)
-                    ) {
-                        Text(stringResource(R.string.unrestricted_data_action))
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Guided Card 2: Background Battery Survival
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("battery_survival_card"),
-            shape = RoundedCornerShape(16.dp),
-            color = NightSurface,
-            border = BorderStroke(
-                0.75.dp,
-                if (status.isBatteryOptimizationIgnored) NightOutline else WarmGoldBorder
-            )
-        ) {
-            Column(modifier = Modifier.padding(18.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Outlined.Shield, contentDescription = null, tint = WarmGold)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Background Survival",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = NightOnCanvas
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (status.isBatteryOptimizationIgnored) {
-                            NightSuccess.copy(alpha = 0.16f)
-                        } else {
-                            WarmGoldSoft
-                        }
-                    ) {
-                        Text(
-                            text = if (status.isBatteryOptimizationIgnored) "UNRESTRICTED" else "STANDARD",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (status.isBatteryOptimizationIgnored) NightSuccess else WarmGold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "For uninterrupted screen-off playback on aggressive OEM devices, set Nightband battery usage to Unrestricted.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NightOnSurfaceMuted
-                )
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedButton(
-                        onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                            openBatteryOptimizationSettings(context)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("battery_optimization_button"),
-                        border = BorderStroke(
-                            0.75.dp,
-                            if (status.isBatteryOptimizationIgnored) NightOutline else WarmGoldBorder
-                        ),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = WarmGold)
-                    ) {
-                        Text(
-                            if (status.isBatteryOptimizationIgnored) {
-                                "Manage Battery Optimization Settings"
-                            } else {
-                                "Open Battery Optimization Settings"
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Outlined.BatteryChargingFull,
+                                    contentDescription = null,
+                                    tint = WarmGold,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Live Power & Stream Telemetry",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = NightOnCanvas
+                                )
                             }
-                        )
+                            HorizontalDivider(color = NightOutline, thickness = 0.75.dp)
+                            StatusRow("Real-Time Drain Rate", status.drainRateText)
+                            StatusRow("Charge & Power", "${status.batteryPct}% · ${if (status.isCharging) "Charging" else "Battery"} · ${status.batteryTempCelsius}°C")
+                            StatusRow("Screen-Off Guard", guardValue, guardColor)
+                            StatusRow("Active Engine", playbackState.activeEngineLabel, WarmGold)
+                            StatusRow("Visualizer Throttle", "30 FPS (33ms · 0-alloc)")
+                        }
+                    }
+
+                    if (playbackState.screenOffEvents.isNotEmpty()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = NightSurfaceElevated
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.History,
+                                        contentDescription = null,
+                                        tint = WarmGold,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Playback & Screen-Off Log",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = NightOnCanvas
+                                    )
+                                }
+                                HorizontalDivider(color = NightOutline, thickness = 0.75.dp)
+                                playbackState.screenOffEvents.forEach { entry ->
+                                    Text(
+                                        text = entry,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = NightOnSurfaceMuted
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
-        }
 
-        if (playbackState.screenOffEvents.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(14.dp))
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = NightSurface,
-                border = BorderStroke(0.75.dp, NightOutline)
+            HorizontalDivider(color = NightOutline, thickness = 0.75.dp)
+
+            // Trim Caches row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable {
+                        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                        (context.applicationContext as? NightbandApp)?.repository?.trimCaches()
+                        val updated = BatteryMonitor.updateMetrics(context, isAudioPlaying = playbackState.isPlaying)
+                        onShowMessage("Caches trimmed · ${updated.heapUsedMb} MB RAM in use")
+                    }
+                    .padding(vertical = 4.dp)
+                    .testTag("settings_trim_caches_row"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.History, contentDescription = null, tint = WarmGold)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Playback & Screen-Off Log",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = NightOnCanvas
-                        )
-                    }
-                    HorizontalDivider(color = NightOutline)
-                    playbackState.screenOffEvents.forEach { entry ->
-                        Text(
-                            text = entry,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = NightOnSurfaceMuted
-                        )
-                    }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(
+                        imageVector = Icons.Outlined.CleaningServices,
+                        contentDescription = null,
+                        tint = WarmGold,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Trim Caches",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = NightOnCanvas
+                    )
                 }
+                Text(
+                    text = "Free Room & HTTP buffers",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = WarmGold
+                )
             }
-        }
-
-        Spacer(modifier = Modifier.height(18.dp))
-
-        Button(
-            onClick = {
-                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                (context.applicationContext as? NightbandApp)?.repository?.trimCaches()
-                BatteryMonitor.updateMetrics(context, isAudioPlaying = playbackState.isPlaying)
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = NightSurfaceElevated,
-                contentColor = WarmGold
-            ),
-            border = BorderStroke(1.dp, WarmGoldBorder)
-        ) {
-            Icon(Icons.Outlined.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Trim Room & Network Caches")
         }
 
         Spacer(modifier = Modifier.height(24.dp))
     }
+
+    if (showSyncSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showSyncSheet = false },
+            containerColor = NightCanvas,
+            dragHandle = {
+                BottomSheetDefaults.DragHandle(color = NightOutline)
+            }
+        ) {
+            Box(modifier = Modifier.navigationBarsPadding()) {
+                SyncScreen(viewModel = viewModel)
+            }
+        }
+    }
 }
 
-private fun openUnrestrictedDataSettings(context: android.content.Context) {
+@Composable
+private fun SettingsGroupCard(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = NightSurface,
+        border = BorderStroke(0.75.dp, NightOutline)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                color = NightOnSurfaceMuted
+            )
+            content()
+        }
+    }
+}
+
+private fun openUnrestrictedDataSettings(context: Context) {
     val packageUri = Uri.parse("package:${context.packageName}")
     val intents = buildList {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -585,11 +785,11 @@ private fun openUnrestrictedDataSettings(context: android.content.Context) {
     }
 }
 
-private fun openBatteryOptimizationSettings(context: android.content.Context) {
+private fun openBatteryOptimizationSettings(context: Context) {
     val packageUri = Uri.parse("package:${context.packageName}")
     val intents = buildList {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val pm = context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
             if (pm?.isIgnoringBatteryOptimizations(context.packageName) == false) {
                 add(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri))
             }
@@ -607,7 +807,7 @@ private fun openBatteryOptimizationSettings(context: android.content.Context) {
     }
 }
 
-private fun openNotificationSettings(context: android.content.Context) {
+private fun openNotificationSettings(context: Context) {
     val packageUri = Uri.parse("package:${context.packageName}")
     val intents = buildList {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -638,7 +838,7 @@ fun StatusRow(label: String, value: String, valueColor: Color = NightOnCanvas) {
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
             color = NightOnSurfaceMuted,
             modifier = Modifier.weight(1f)
         )

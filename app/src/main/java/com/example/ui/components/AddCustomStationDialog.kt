@@ -224,7 +224,7 @@ fun AddCustomStationDialog(
                             },
                             modifier = Modifier.testTag("custom_favorite_switch"),
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = NightCanvas,
+                                checkedThumbColor = NightOnAccent,
                                 checkedTrackColor = WarmGold,
                                 uncheckedThumbColor = NightOnSurfaceMuted,
                                 uncheckedTrackColor = NightSurfaceElevated
@@ -271,7 +271,7 @@ fun AddCustomStationDialog(
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = WarmGold,
-                            contentColor = NightCanvas
+                            contentColor = NightOnAccent
                         )
                     ) {
                         Icon(

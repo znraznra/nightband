@@ -15,6 +15,12 @@ enum class StreamEngineMode(val label: String, val shortLabel: String) {
     AOSP_MEDIA_PLAYER("AOSP Direct", "AOSP DIRECT")
 }
 
+enum class AppThemeMode(val label: String) {
+    LIGHT("Light"),
+    DARK("Dark"),
+    OLED("OLED")
+}
+
 /**
  * Ultra-lightweight SharedPreferences store for the active/last station so the
  * Home Screen widget, lock-screen resumption, adaptive mode, and START_STICKY recovery
@@ -32,6 +38,7 @@ object PlaybackPersistence {
     private const val KEY_WAS_PLAYING = "was_playing"
     private const val KEY_ADAPTIVE_MODE = "adaptive_mode"
     private const val KEY_ENGINE_MODE = "stream_engine_mode_v4"
+    private const val KEY_THEME_MODE = "app_theme_mode"
     private const val KEY_BANNER_DISMISSED = "restriction_banner_dismissed"
 
     fun saveStation(context: Context, station: StationEntity) {
@@ -103,6 +110,23 @@ object PlaybackPersistence {
     fun isRestrictionBannerDismissed(context: Context): Boolean {
         return context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean(KEY_BANNER_DISMISSED, false)
+    }
+
+    fun saveThemeMode(context: Context, mode: AppThemeMode) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_THEME_MODE, mode.name)
+            .apply()
+    }
+
+    fun loadThemeMode(context: Context): AppThemeMode {
+        val raw = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_THEME_MODE, AppThemeMode.DARK.name)
+        return try {
+            AppThemeMode.valueOf(raw ?: AppThemeMode.DARK.name)
+        } catch (_: Exception) {
+            AppThemeMode.DARK
+        }
     }
 
     fun loadLastStation(context: Context): StationEntity? {

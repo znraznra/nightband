@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.NightbandApp
 import com.example.data.db.StationEntity
 import com.example.service.AdaptiveBitrateMode
+import com.example.service.AppThemeMode
 import com.example.service.PlaybackPersistence
 import com.example.service.PlaybackStateHolder
 import com.example.service.RadioPlayerService
@@ -52,6 +53,9 @@ class RadioViewModel(application: Application) :
 
     private val _searchResults = MutableStateFlow<List<StationEntity>>(emptyList())
     val searchResults: StateFlow<List<StationEntity>> = _searchResults.asStateFlow()
+
+    private val _themeMode = MutableStateFlow(PlaybackPersistence.loadThemeMode(application))
+    val themeMode: StateFlow<AppThemeMode> = _themeMode.asStateFlow()
 
     val totalStationCount: StateFlow<Int> = repository.stationCount
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
@@ -285,6 +289,11 @@ class RadioViewModel(application: Application) :
     fun setStreamEngineMode(mode: StreamEngineMode) {
         val app = getApplication<Application>()
         RadioPlayerService.switchEngine(app, mode)
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        _themeMode.value = mode
+        PlaybackPersistence.saveThemeMode(getApplication(), mode)
     }
 
     fun restoreHqStream() {

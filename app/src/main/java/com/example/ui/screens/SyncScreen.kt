@@ -15,10 +15,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.RadioViewModel
+import com.example.ui.components.DotMatrixEmblem
 import com.example.ui.theme.*
 
 private data class SyncTier(
@@ -45,23 +48,35 @@ fun SyncScreen(viewModel: RadioViewModel) {
 
     Column(
         modifier = Modifier
-            .fillMaxSize()
-            .background(NightCanvas)
+            .fillMaxWidth()
+            .background(Color.Transparent)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
     ) {
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = "DIRECTORY SYNC",
-            style = MaterialTheme.typography.labelMedium,
-            color = WarmGold
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = "Radio Browser Index",
-            style = MaterialTheme.typography.headlineLarge,
-            color = NightOnCanvas
-        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DotMatrixEmblem(modifier = Modifier.size(40.dp))
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "DIRECTORY SYNC",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = WarmGold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Radio Browser Index",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = NightOnCanvas,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = "Streams are synced in 500-item batches with multi-mirror failover while preserving your favorites and history.",
@@ -69,7 +84,7 @@ fun SyncScreen(viewModel: RadioViewModel) {
             color = NightOnSurfaceMuted
         )
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         // Current Offline DB summary card
         Surface(
@@ -106,7 +121,7 @@ fun SyncScreen(viewModel: RadioViewModel) {
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Text(
             text = "SELECT BATCH CAP",
@@ -135,7 +150,7 @@ fun SyncScreen(viewModel: RadioViewModel) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
+                            .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -170,7 +185,7 @@ fun SyncScreen(viewModel: RadioViewModel) {
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
         if (isSyncing) {
             LinearProgressIndicator(
@@ -196,7 +211,7 @@ fun SyncScreen(viewModel: RadioViewModel) {
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = WarmGold,
-                contentColor = NightCanvas
+                contentColor = NightOnAccent
             )
         ) {
             Icon(Icons.Outlined.CloudSync, contentDescription = null)

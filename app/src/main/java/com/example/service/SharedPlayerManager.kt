@@ -13,6 +13,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLivePlaybackSpeedControl
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -273,8 +274,8 @@ object SharedPlayerManager {
             return OkHttpClient.Builder()
                 .dispatcher(Dispatcher(streamExecutor))
                 .socketFactory(StreamSocketFactory())
-                .connectTimeout(8, TimeUnit.SECONDS)
-                .readTimeout(6, TimeUnit.SECONDS)
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(12, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
                 .followRedirects(true)
                 .followSslRedirects(true)
@@ -292,11 +293,11 @@ object SharedPlayerManager {
                 enableFloatOutput: Boolean,
                 enableAudioOutputPlaybackParams: Boolean
             ): AudioSink {
-                // Expand AudioTrack's PCM buffer to 1.5s–4.0s (~280–750 KB native memory) so
-                // brief screen-off CPU frequency drops do not trigger false STATE_BUFFERING stalls.
+                // Keep a 500ms-1000ms AudioTrack PCM buffer (2x Media3 default) to absorb minor
+                // screen-off scheduling jitter without exceeding AudioFlinger HAL mixer limits.
                 val bufferSizeProvider = DefaultAudioTrackBufferSizeProvider.Builder()
-                    .setMinPcmBufferDurationUs(1_500_000)
-                    .setMaxPcmBufferDurationUs(4_000_000)
+                    .setMinPcmBufferDurationUs(500_000)
+                    .setMaxPcmBufferDurationUs(1_000_000)
                     .setPcmBufferMultiplicationFactor(4)
                     .build()
 
@@ -351,14 +352,13 @@ object SharedPlayerManager {
 
             val httpClient = getStreamOkHttpClient()
 
-            val resilientDataSourceFactory = ResilientRadioDataSource.Factory(
-                httpClient = httpClient,
-                userAgent = "NightbandRadio/1.0 (Android; Media3; OkHttp)",
-                transferListener = transferTelemetryListener,
-                onDiagnostic = { msg -> onStreamDiagnostic?.invoke(msg) }
-            )
+            // Feed pure, untouched network bytes straight from OkHttpDataSource to ExoPlayer's
+            // extractors and decoders (no mid-stream socket splicing into an active decoder).
+            val okHttpDataSourceFactory = OkHttpDataSource.Factory(httpClient)
+                .setUserAgent("NightbandRadio/1.0 (Android; Media3; OkHttp)")
+                .setTransferListener(transferTelemetryListener)
 
-            val mediaSourceFactory = DefaultMediaSourceFactory(resilientDataSourceFactory)
+            val mediaSourceFactory = DefaultMediaSourceFactory(okHttpDataSourceFactory)
                 .setLoadErrorHandlingPolicy(RadioLoadErrorHandlingPolicy())
 
             // Disable live-edge speed-ups (1.0f min/max) so ExoPlayer plays at natural rate

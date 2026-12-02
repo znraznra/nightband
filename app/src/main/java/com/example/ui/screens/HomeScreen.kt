@@ -16,21 +16,25 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
-import com.example.data.db.StationEntity
 import com.example.service.PlaybackStateHolder
 import com.example.ui.RadioViewModel
 import com.example.ui.components.AddCustomStationDialog
+import com.example.ui.components.DotMatrixEmblem
 import com.example.ui.components.StationCard
 import com.example.ui.theme.*
 
@@ -47,7 +51,8 @@ private val quickGenres = listOf(
 @Composable
 fun HomeScreen(
     viewModel: RadioViewModel,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    onOpenSettings: () -> Unit = {}
 ) {
     val query by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedGenre by viewModel.selectedGenre.collectAsStateWithLifecycle()
@@ -74,39 +79,44 @@ fun HomeScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(NightCanvas)
+            .background(Color.Transparent)
             .padding(horizontal = 16.dp)
     ) {
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        // Modern editorial header
+        // Header: Dot-matrix icon beside stacked NIGHTBAND / Live Tuner, right-side actions on same row
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(if (playbackState.isPlaying) WarmGold else NightOnSurfaceMuted)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                DotMatrixEmblem(
+                    modifier = Modifier.size(44.dp),
+                    accentDotColor = if (playbackState.isPlaying) WarmGold else NightDotOuter
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "NIGHTBAND",
                         style = MaterialTheme.typography.labelMedium,
-                        color = WarmGold
+                        color = WarmGold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Live Tuner",
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = NightOnCanvas,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "Live Tuner",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = NightOnCanvas
-                )
             }
+
+            Spacer(modifier = Modifier.width(8.dp))
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -121,35 +131,63 @@ fun HomeScreen(
                         text = "$totalCount",
                         style = MaterialTheme.typography.labelSmall,
                         color = NightOnSurfaceMuted,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                     )
                 }
 
-                FilledTonalButton(
-                    onClick = {
-                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                        showAddCustomDialog = true
-                    },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                Surface(
                     shape = RoundedCornerShape(20.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = WarmGoldSoft,
-                        contentColor = WarmGold
-                    ),
+                    color = NightSurface,
+                    border = BorderStroke(0.75.dp, NightOutline),
                     modifier = Modifier
-                        .defaultMinSize(minHeight = 36.dp)
+                        .defaultMinSize(minHeight = 38.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable {
+                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            showAddCustomDialog = true
+                        }
                         .testTag("add_custom_station_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = stringResource(R.string.action_add_custom_station),
-                        style = MaterialTheme.typography.labelMedium
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null,
+                            tint = NightOnCanvas,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.action_add_custom_station),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = NightOnCanvas
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = NightSurface,
+                    border = BorderStroke(0.75.dp, NightOutline),
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            onOpenSettings()
+                        }
+                        .testTag("header_settings_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = "Settings",
+                            tint = NightOnCanvas,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }
@@ -174,7 +212,7 @@ fun HomeScreen(
                 Icon(
                     imageVector = Icons.Default.Search,
                     contentDescription = "Search",
-                    tint = WarmGold
+                    tint = NightOnSurfaceMuted
                 )
             },
             trailingIcon = {
@@ -195,7 +233,7 @@ fun HomeScreen(
                 }
             },
             singleLine = true,
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = NightSurface,
                 unfocusedContainerColor = NightSurface,
@@ -225,21 +263,21 @@ fun HomeScreen(
                     label = {
                         Text(
                             text = genre,
-                            style = MaterialTheme.typography.labelMedium
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium)
                         )
                     },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(20.dp),
                     colors = FilterChipDefaults.filterChipColors(
                         containerColor = NightSurface,
-                        labelColor = NightOnSurfaceMuted,
-                        selectedContainerColor = WarmGoldSoft,
-                        selectedLabelColor = WarmGold
+                        labelColor = NightOnCanvas,
+                        selectedContainerColor = NightChipSelectedBg,
+                        selectedLabelColor = NightChipSelectedFg
                     ),
                     border = FilterChipDefaults.filterChipBorder(
                         enabled = true,
                         selected = selected,
                         borderColor = NightOutline,
-                        selectedBorderColor = WarmGoldBorder
+                        selectedBorderColor = NightChipSelectedBg
                     )
                 )
             }
@@ -336,7 +374,7 @@ fun HomeScreen(
                                 },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = WarmGold,
-                                    contentColor = NightCanvas
+                                    contentColor = NightOnAccent
                                 )
                             ) {
                                 Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))

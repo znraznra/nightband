@@ -72,7 +72,7 @@ fun StationCard(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(18.dp))
                 .combinedClickable(
                     onClick = {
                         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -84,7 +84,7 @@ fun StationCard(
                     }
                 )
                 .testTag("station_card_${station.stationuuid}"),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(18.dp),
             color = if (isCurrentStation) NightSurfaceElevated else NightSurface,
             border = BorderStroke(
                 width = if (isCurrentStation) 1.dp else 0.75.dp,
@@ -97,12 +97,11 @@ fun StationCard(
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Lightweight geometric monogram badge (no bitmaps to protect 128MB RAM)
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (isCurrentStation) WarmGoldSoft else NightSurfaceSubtle),
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(if (isCurrentStation) WarmGoldSoft else NightSurfaceElevated),
                     contentAlignment = Alignment.Center
                 ) {
                     if (isCurrentlyPlaying) {
@@ -110,14 +109,11 @@ fun StationCard(
                             imageVector = Icons.Filled.GraphicEq,
                             contentDescription = "Now playing",
                             tint = WarmGold,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     } else {
-                        Text(
-                            text = initials,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = if (isCurrentStation) WarmGold else NightOnSurface,
-                            fontWeight = FontWeight.Bold
+                        DotMatrixEmblem(
+                            modifier = Modifier.size(30.dp)
                         )
                     }
                 }
@@ -206,7 +202,7 @@ fun StationCard(
                     },
                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                         containerColor = if (isCurrentStation) WarmGold else NightSurfaceElevated,
-                        contentColor = if (isCurrentStation) NightCanvas else WarmGold
+                        contentColor = if (isCurrentStation) NightOnAccent else NightOnCanvas
                     ),
                     modifier = Modifier
                         .size(40.dp)

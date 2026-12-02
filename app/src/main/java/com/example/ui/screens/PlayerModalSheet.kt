@@ -21,10 +21,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,8 +37,8 @@ import com.example.audio.SleepTimerManager
 import com.example.service.AdaptiveBitrateMode
 import com.example.service.PlaybackStateHolder
 import com.example.ui.RadioViewModel
-import com.example.ui.components.AudioVisualizerView
 import com.example.ui.components.EqualizerPanel
+import com.example.ui.components.TunerDialVisualizer
 import com.example.ui.components.shareStationUrl
 import com.example.ui.theme.*
 
@@ -65,7 +67,7 @@ fun PlayerModalSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = NightSurface,
+        containerColor = NightCanvas,
         dragHandle = {
             BottomSheetDefaults.DragHandle(color = NightOutline)
         }
@@ -75,52 +77,76 @@ fun PlayerModalSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 8.dp),
+                .padding(horizontal = 20.dp, vertical = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Segmented Switcher: Tuner | Equalizer
-            Surface(
+            // Top bar: TUNER | EQUALIZER segmented switcher + ON AIR pill
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = NightCanvas,
-                border = BorderStroke(0.75.dp, NightOutline)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = NightSurface,
+                    border = BorderStroke(0.75.dp, NightOutline)
                 ) {
-                    SheetTabPill(
-                        label = stringResource(R.string.eq_tab_tuner),
-                        selected = selectedTab == 0,
-                        onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                            selectedTab = 0
+                    Row(modifier = Modifier.padding(3.dp)) {
+                        SheetTabPill(
+                            label = stringResource(R.string.eq_tab_tuner).uppercase(),
+                            selected = selectedTab == 0,
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                selectedTab = 0
+                            },
+                            modifier = Modifier.testTag("sheet_tab_tuner")
+                        )
+                        SheetTabPill(
+                            label = if (fxState.fxEnabled) {
+                                "${stringResource(R.string.eq_tab_fx).uppercase()} · ON"
+                            } else {
+                                stringResource(R.string.eq_tab_fx).uppercase()
+                            },
+                            selected = selectedTab == 1,
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                selectedTab = 1
+                            },
+                            modifier = Modifier.testTag("sheet_tab_equalizer")
+                        )
+                    }
+                }
+
+                val isLiveAccent = playbackState.errorMessage == null &&
+                    (playbackState.isPlaying || playbackState.isBuffering)
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = when {
+                        playbackState.errorMessage != null -> NightError.copy(alpha = 0.18f)
+                        isLiveAccent -> WarmGold
+                        else -> NightSurfaceElevated
+                    }
+                ) {
+                    Text(
+                        text = when {
+                            playbackState.errorMessage != null -> "INTERRUPTED"
+                            playbackState.isBuffering -> "LOADING…"
+                            playbackState.isFallbackActive -> "● LOW-BW · LIVE"
+                            playbackState.isPlaying -> "● ON AIR · LIVE"
+                            else -> "PAUSED"
                         },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("sheet_tab_tuner")
-                    )
-                    SheetTabPill(
-                        label = if (fxState.fxEnabled) {
-                            "${stringResource(R.string.eq_tab_fx)} · ON"
-                        } else {
-                            stringResource(R.string.eq_tab_fx)
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = when {
+                            playbackState.errorMessage != null -> NightError
+                            isLiveAccent -> NightOnAccent
+                            else -> NightOnSurfaceMuted
                         },
-                        selected = selectedTab == 1,
-                        onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                            selectedTab = 1
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("sheet_tab_equalizer")
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             if (selectedTab == 1) {
                 EqualizerPanel(modifier = Modifier.fillMaxWidth())
@@ -128,222 +154,210 @@ fun PlayerModalSheet(
                 return@Column
             }
 
-            // Status Pill
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = WarmGoldSoft
-            ) {
-                Text(
-                    text = when {
-                        playbackState.errorMessage != null -> "SIGNAL INTERRUPTED"
-                        playbackState.isBuffering -> "LOADING…"
-                        playbackState.isFallbackActive -> "LOW-BW FALLBACK · LIVE"
-                        playbackState.isPlaying -> "ON AIR · LIVE"
-                        else -> "PAUSED"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (playbackState.errorMessage != null) NightError else WarmGold,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Text(
-                text = station?.name ?: "Unknown Station",
-                style = MaterialTheme.typography.headlineMedium,
-                color = NightOnCanvas,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Text(
-                text = "${station?.country ?: "Global"} · ${station?.codec ?: "MP3"} · $displayBitrate kbps",
-                style = MaterialTheme.typography.labelMedium,
-                color = NightOnSurfaceMuted
-            )
-
-            if (!playbackState.abrStatusNote.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = playbackState.abrStatusNote!!,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = WarmGold
-                    )
-                    if (playbackState.isFallbackActive && playbackState.originalHqStation != null) {
-                        Text(
-                            text = stringResource(R.string.abr_restore_hq),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = NightOnCanvas,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(NightSurfaceElevated)
-                                .clickable {
-                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                    viewModel.restoreHqStream()
-                                }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                                .testTag("restore_hq_button")
-                        )
-                    }
-                }
-            }
-
-            if (playbackState.errorMessage != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = playbackState.errorMessage!!,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NightError,
-                    textAlign = TextAlign.Center
-                )
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // 30 FPS zero-allocation Canvas visualizer
+            // Main Tuner Player Card
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = NightCanvas,
+                shape = RoundedCornerShape(28.dp),
+                color = NightSurface,
                 border = BorderStroke(0.75.dp, NightOutline)
             ) {
-                AudioVisualizerView(
-                    isPlaying = playbackState.isPlaying,
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 14.dp)
-                        .height(64.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(22.dp))
-
-            // Primary Playback Controls
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (station != null) {
-                    IconButton(
-                        onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                            viewModel.toggleFavorite(station)
-                        },
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                            .background(NightSurfaceElevated)
-                    ) {
-                        Icon(
-                            imageVector = if (station.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                            contentDescription = "Toggle Favorite",
-                            tint = if (station.isFavorite) WarmGold else NightOnSurfaceMuted
-                        )
-                    }
-                }
-
-                FilledIconButton(
-                    onClick = {
-                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                        viewModel.togglePlayPause()
-                    },
-                    modifier = Modifier.size(72.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = WarmGold,
-                        contentColor = NightCanvas
-                    )
+                        .padding(horizontal = 20.dp, vertical = 22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (playbackState.isBuffering) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(28.dp),
-                            color = NightCanvas,
-                            strokeWidth = 3.dp
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (playbackState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-                            modifier = Modifier.size(36.dp)
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = {
-                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                        selectedTab = 1
-                    },
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .background(if (fxState.fxEnabled) WarmGoldSoft else NightSurfaceElevated)
-                        .testTag("sheet_open_eq_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Tune,
-                        contentDescription = stringResource(R.string.eq_title),
-                        tint = if (fxState.fxEnabled) WarmGold else NightOnSurfaceMuted
+                    TunerDialVisualizer(
+                        isPlaying = playbackState.isPlaying,
+                        modifier = Modifier.size(204.dp)
                     )
-                }
 
-                if (station != null) {
-                    IconButton(
-                        onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                            shareStationUrl(context, station.name, station.urlResolved.ifBlank { station.url })
-                        },
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                            .background(NightSurfaceElevated)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Share,
-                            contentDescription = "Share Station URL",
-                            tint = NightOnSurfaceMuted
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Text(
+                        text = station?.name ?: "Unknown Station",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = NightOnCanvas,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Text(
+                        text = "${station?.country ?: "Global"} · ${station?.codec ?: "MP3"} · $displayBitrate kbps".uppercase(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = NightOnSurfaceMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    if (!playbackState.abrStatusNote.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = playbackState.abrStatusNote!!,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = WarmGold
+                            )
+                            if (playbackState.isFallbackActive && playbackState.originalHqStation != null) {
+                                Text(
+                                    text = stringResource(R.string.abr_restore_hq),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NightOnCanvas,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(NightSurfaceElevated)
+                                        .clickable {
+                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                            viewModel.restoreHqStream()
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        .testTag("restore_hq_button")
+                                )
+                            }
+                        }
+                    }
+
+                    if (playbackState.errorMessage != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = playbackState.errorMessage!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NightError,
+                            textAlign = TextAlign.Center
                         )
                     }
-                }
-            }
 
-            Spacer(modifier = Modifier.height(22.dp))
+                    Spacer(modifier = Modifier.height(20.dp))
 
-            // Adaptive Bitrate & Stall Guard Mode Card
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = NightCanvas,
-                border = BorderStroke(0.75.dp, NightOutline)
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
+                    // Primary Playback Controls
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Outlined.Speed,
-                                contentDescription = null,
-                                tint = WarmGold,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.abr_title),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = NightOnCanvas
-                            )
+                        if (station != null) {
+                            Surface(
+                                shape = CircleShape,
+                                color = NightSurfaceElevated,
+                                border = BorderStroke(0.75.dp, NightOutline),
+                                modifier = Modifier.size(50.dp)
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                                        viewModel.toggleFavorite(station)
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    Icon(
+                                        imageVector = if (station.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                        contentDescription = "Toggle Favorite",
+                                        tint = if (station.isFavorite) WarmGold else NightOnCanvas
+                                    )
+                                }
+                            }
                         }
+
+                        FilledIconButton(
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                viewModel.togglePlayPause()
+                            },
+                            modifier = Modifier.size(72.dp),
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = WarmGold,
+                                contentColor = NightOnAccent
+                            )
+                        ) {
+                            if (playbackState.isBuffering) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(28.dp),
+                                    color = NightOnAccent,
+                                    strokeWidth = 3.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (playbackState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
+                                    modifier = Modifier.size(36.dp)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = CircleShape,
+                            color = if (fxState.fxEnabled) WarmGoldSoft else NightSurfaceElevated,
+                            border = BorderStroke(0.75.dp, if (fxState.fxEnabled) WarmGoldBorder else NightOutline),
+                            modifier = Modifier.size(50.dp)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                    selectedTab = 1
+                                },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("sheet_open_eq_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Tune,
+                                    contentDescription = stringResource(R.string.eq_title),
+                                    tint = if (fxState.fxEnabled) WarmGold else NightOnCanvas
+                                )
+                            }
+                        }
+
+                        if (station != null) {
+                            Surface(
+                                shape = CircleShape,
+                                color = NightSurfaceElevated,
+                                border = BorderStroke(0.75.dp, NightOutline),
+                                modifier = Modifier.size(50.dp)
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                        shareStationUrl(context, station.name, station.urlResolved.ifBlank { station.url })
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Share,
+                                        contentDescription = "Share Station URL",
+                                        tint = NightOnCanvas
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(20.dp))
+                    HorizontalDivider(color = NightOutline, thickness = 0.75.dp)
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Stream Quality selector
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Speed,
+                            contentDescription = null,
+                            tint = WarmGold,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.abr_title),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = NightOnSurfaceMuted
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
@@ -354,46 +368,39 @@ fun PlayerModalSheet(
                     ) {
                         AdaptiveBitrateMode.entries.forEach { mode ->
                             val isSelected = playbackState.adaptiveMode == mode
-                            OutlinedButton(
-                                onClick = {
-                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                    viewModel.setAdaptiveBitrateMode(mode)
-                                },
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (isSelected) WarmGoldSoft else NightSurfaceElevated,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) WarmGold else NightOutline
+                                ),
                                 modifier = Modifier
                                     .weight(1f)
                                     .defaultMinSize(minHeight = 40.dp)
-                                    .testTag("abr_mode_${mode.name.lowercase()}"),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                                border = BorderStroke(
-                                    0.75.dp,
-                                    if (isSelected) WarmGoldBorder else NightOutline
-                                ),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = if (isSelected) WarmGoldSoft else NightSurface,
-                                    contentColor = if (isSelected) WarmGold else NightOnSurfaceMuted
-                                )
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable {
+                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                        viewModel.setAdaptiveBitrateMode(mode)
+                                    }
+                                    .testTag("abr_mode_${mode.name.lowercase()}")
                             ) {
-                                Text(
-                                    text = mode.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1
-                                )
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)) {
+                                    Text(
+                                        text = mode.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isSelected) NightOnCanvas else NightOnSurfaceMuted,
+                                        maxLines = 1,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
                             }
                         }
                     }
-                }
-            }
 
-            Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
-            // Sleep Timer Panel
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = NightCanvas,
-                border = BorderStroke(0.75.dp, NightOutline)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                    // Sleep Timer compact panel
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -404,13 +411,13 @@ fun PlayerModalSheet(
                                 imageVector = Icons.Outlined.Timer,
                                 contentDescription = null,
                                 tint = WarmGold,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "Sleep Timer",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = NightOnCanvas
+                                style = MaterialTheme.typography.labelMedium,
+                                color = NightOnSurfaceMuted
                             )
                         }
 
@@ -435,7 +442,7 @@ fun PlayerModalSheet(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     if (isTimerActive) {
                         OutlinedButton(
@@ -444,6 +451,7 @@ fun PlayerModalSheet(
                                 SleepTimerManager.cancelTimer()
                             },
                             modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(1.dp, WarmGoldBorder),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = WarmGold)
                         ) {
@@ -455,17 +463,26 @@ fun PlayerModalSheet(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             listOf(15L, 30L, 45L, 60L).forEach { mins ->
-                                OutlinedButton(
-                                    onClick = {
-                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                        SleepTimerManager.startTimer(context, mins)
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = NightSurfaceElevated,
                                     border = BorderStroke(0.75.dp, NightOutline),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = NightOnCanvas)
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 38.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                            SleepTimerManager.startTimer(context, mins)
+                                        }
                                 ) {
-                                    Text("${mins}m", style = MaterialTheme.typography.labelMedium)
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
+                                        Text(
+                                            text = "${mins}m",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = NightOnCanvas
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -487,18 +504,20 @@ private fun SheetTabPill(
 ) {
     Surface(
         modifier = modifier
-            .height(40.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .defaultMinSize(minHeight = 34.dp)
+            .clip(RoundedCornerShape(17.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) WarmGoldSoft else NightCanvas,
-        border = if (selected) BorderStroke(0.75.dp, WarmGoldBorder) else null
+        shape = RoundedCornerShape(17.dp),
+        color = if (selected) NightSurfaceElevated else Color.Transparent
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+        ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (selected) WarmGold else NightOnSurfaceMuted,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = if (selected) NightOnCanvas else NightOnSurfaceMuted,
                 maxLines = 1
             )
         }

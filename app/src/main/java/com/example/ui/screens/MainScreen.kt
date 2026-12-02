@@ -281,7 +281,7 @@ fun MainScreen(viewModel: RadioViewModel) {
                                 Text(
                                     text = when {
                                         playbackState.errorMessage != null -> playbackState.errorMessage!!
-                                        playbackState.isBuffering -> "Buffering stream…"
+                                        playbackState.isBuffering -> "Loading…"
                                         playbackState.isFallbackActive -> "Low-BW · ${station.codec} ${displayBitrate}k"
                                         playbackState.isPlaying -> "Live · ${station.codec} ${displayBitrate}k"
                                         else -> "Paused · Tap to expand"

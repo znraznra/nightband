@@ -136,7 +136,7 @@ fun PlayerModalSheet(
                 Text(
                     text = when {
                         playbackState.errorMessage != null -> "SIGNAL INTERRUPTED"
-                        playbackState.isBuffering -> "BUFFERING STREAM"
+                        playbackState.isBuffering -> "LOADING…"
                         playbackState.isFallbackActive -> "LOW-BW FALLBACK · LIVE"
                         playbackState.isPlaying -> "ON AIR · LIVE"
                         else -> "PAUSED"

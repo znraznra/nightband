@@ -3,6 +3,7 @@ package com.example.service
 import android.content.Context
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -16,6 +17,7 @@ import androidx.media3.exoplayer.DefaultLivePlaybackSpeedControl
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
@@ -62,8 +64,78 @@ object SharedPlayerManager {
     @Volatile
     private var streamOkHttpClient: OkHttpClient? = null
 
+    @Volatile
+    private var preloadLoadControl: PreloadCushionLoadControl? = null
+
     private val streamBytesTransferred = AtomicLong(0L)
     private val streamThreadCounter = AtomicInteger(0)
+
+    /**
+     * Wraps [DefaultLoadControl] to silently preload up to a 12-second forward cushion
+     * before unmuting initial playback (and up to 6 seconds after any mid-stream rebuffer),
+     * while gracefully starting early if a live HLS playlist plateaus below 12 seconds
+     * or hits a 14-second wall-clock preload cap.
+     */
+    @OptIn(UnstableApi::class)
+    private class PreloadCushionLoadControl(
+        private val delegate: DefaultLoadControl
+    ) : LoadControl by delegate {
+
+        private var waitStartMs: Long = 0L
+        private var lastGrowthMs: Long = 0L
+        private var peakBufferedUs: Long = 0L
+
+        @Synchronized
+        fun resetPreloadWindow() {
+            waitStartMs = 0L
+            lastGrowthMs = 0L
+            peakBufferedUs = 0L
+        }
+
+        @Synchronized
+        override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
+            if (!delegate.shouldStartPlayback(parameters)) {
+                return false
+            }
+
+            val nowMs = SystemClock.elapsedRealtime()
+            val bufferedUs = parameters.bufferedDurationUs
+            val targetUs = if (parameters.rebuffering) 6_000_000L else 12_000_000L
+            val maxWaitMs = if (parameters.rebuffering) 7_500L else 14_000L
+            val plateauMs = if (parameters.rebuffering) 2_000L else 2_500L
+            val plateauFloorUs = if (parameters.rebuffering) 1_500_000L else 3_500_000L
+
+            if (bufferedUs >= targetUs) {
+                resetPreloadWindow()
+                return true
+            }
+
+            if (waitStartMs == 0L) {
+                waitStartMs = nowMs
+                lastGrowthMs = nowMs
+                peakBufferedUs = bufferedUs
+                return false
+            }
+
+            if (bufferedUs >= peakBufferedUs + 250_000L) {
+                peakBufferedUs = bufferedUs
+                lastGrowthMs = nowMs
+            }
+
+            val timedOut = (nowMs - waitStartMs) >= maxWaitMs
+            val plateaued = bufferedUs >= plateauFloorUs && (nowMs - lastGrowthMs) >= plateauMs
+
+            if (timedOut || plateaued) {
+                resetPreloadWindow()
+                return true
+            }
+            return false
+        }
+    }
+
+    fun resetPreloadWindow() {
+        preloadLoadControl?.resetPreloadWindow()
+    }
 
     @OptIn(UnstableApi::class)
     private val transferTelemetryListener = object : TransferListener {
@@ -212,14 +284,17 @@ object SharedPlayerManager {
             )
             trackSelector = selector
 
-            // 20s-60s buffer capped at 4MB RAM with fast 1.5s initial fill & 1.5s rebuffer recovery
-            // (prioritizing time thresholds) so live 1.0x streams resume quickly without long silences.
-            val loadControl = DefaultLoadControl.Builder()
-                .setBufferDurationsMs(20_000, 60_000, 1_500, 1_500)
+            // 25s-60s buffer capped at 4MB RAM; PreloadCushionLoadControl holds initial playback
+            // silently until up to 12s is banked (with plateau/timeout guards for short HLS windows).
+            val baseLoadControl = DefaultLoadControl.Builder()
+                .setBufferDurationsMs(25_000, 60_000, 1_500, 1_500)
                 .setTargetBufferBytes(4 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .setBackBuffer(5_000, false)
                 .build()
+            val loadControl = PreloadCushionLoadControl(baseLoadControl).also {
+                preloadLoadControl = it
+            }
 
             val httpClient = getStreamOkHttpClient()
 
@@ -311,6 +386,7 @@ object SharedPlayerManager {
             sharedPlayer = null
             trackSelector = null
             bandwidthMeter = null
+            preloadLoadControl = null
             streamBytesTransferred.set(0L)
         }
     }

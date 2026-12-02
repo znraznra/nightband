@@ -91,7 +91,7 @@ class NightbandWidgetProvider : AppWidgetProvider() {
             val stationName = station?.name ?: "Nightband Radio"
             val playStatusText = when {
                 state.errorMessage != null -> "RECONNECTING"
-                state.isBuffering -> "BUFFERING"
+                state.isBuffering -> "LOADING"
                 state.isPlaying -> "LIVE · PLAYING"
                 station != null -> "PAUSED"
                 else -> "READY"

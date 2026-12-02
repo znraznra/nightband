@@ -218,7 +218,12 @@ class RadioPlayerService : MediaSessionService() {
                     bufferingSinceMs = 0L
                     PlaybackStateHolder.updateBuffering(false)
                     reconnectAttempts = 0
-                    PlaybackStateHolder.recordDiagnostic("Stream READY (${engineTag()})")
+                    val readyDetail = if (usingExoPlayer) {
+                        "Exo, buf=${exoPlayer?.totalBufferedDuration ?: 0L}ms"
+                    } else {
+                        "AOSP"
+                    }
+                    PlaybackStateHolder.recordDiagnostic("Stream READY ($readyDetail)")
                     publishBufferHealth()
                     val sessionId = currentAudioSessionId()
                     if (sessionId != C.AUDIO_SESSION_ID_UNSET && sessionId > 0) {
@@ -1096,6 +1101,7 @@ class RadioPlayerService : MediaSessionService() {
         val player = ensureActiveEngine(useExo)
         if (useExo) {
             SharedPlayerManager.consumeTransferredBytes()
+            SharedPlayerManager.resetPreloadWindow()
         }
 
         val mediaItem = buildMediaItem(url, name, country)
@@ -1208,7 +1214,7 @@ class RadioPlayerService : MediaSessionService() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(stationName)
-            .setContentText("Streaming live audio…")
+            .setContentText("Loading live audio…")
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentIntent(pendingIntent)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)

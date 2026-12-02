@@ -105,6 +105,7 @@ internal class ResilientRadioDataSource(
     @Volatile
     private var closed = false
 
+    private val sessionGen = AtomicInteger(0)
     private var bufferedMode = false
     private var activeUri: Uri? = null
     private var exposedHeaders: Map<String, List<String>> = emptyMap()
@@ -112,6 +113,7 @@ internal class ResilientRadioDataSource(
     @Throws(IOException::class)
     override fun open(dataSpec: DataSpec): Long {
         closed = false
+        val myGen = sessionGen.incrementAndGet()
         transferInitializing(dataSpec)
 
         val path = dataSpec.uri.path.orEmpty().lowercase(Locale.US)
@@ -168,7 +170,7 @@ internal class ResilientRadioDataSource(
         activeUri = initialUpstream.uri ?: dataSpec.uri
         exposedHeaders = rawHeaders.filterKeys { !it.equals("icy-metaint", ignoreCase = true) }
 
-        val initialMetaInt = headerIgnoreCase(rawHeaders, "icy-metaint")?.toIntOrNull() ?: 0
+        val initialMetaInt = headerIgnoreCase(rawHeaders, "icy-metaint")?.trim()?.toIntOrNull() ?: 0
         val ring = ByteRingBuffer(capacity = 1024 * 1024)
         ringBuffer = ring
 
@@ -178,7 +180,7 @@ internal class ResilientRadioDataSource(
                     Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
                 } catch (_: Throwable) {
                 }
-                runPumpLoop(cleanSpec, initialUpstream, initialMetaInt, initialCodec, ring)
+                runPumpLoop(myGen, cleanSpec, initialUpstream, initialMetaInt, initialCodec, ring)
             },
             "NightbandStreamPump-${pumpThreadCounter.incrementAndGet()}"
         ).apply {
@@ -214,6 +216,7 @@ internal class ResilientRadioDataSource(
     override fun close() {
         val wasOpen = activeUri != null || directUpstream != null || ringBuffer != null
         closed = true
+        sessionGen.incrementAndGet()
         bufferedMode = false
         activeUri = null
         exposedHeaders = emptyMap()
@@ -244,6 +247,7 @@ internal class ResilientRadioDataSource(
     }
 
     private fun runPumpLoop(
+        myGen: Int,
         cleanSpec: DataSpec,
         firstUpstream: HttpDataSource,
         firstMetaInt: Int,
@@ -252,19 +256,25 @@ internal class ResilientRadioDataSource(
     ) {
         var currentUpstream: HttpDataSource? = firstUpstream
         var currentMetaInt = firstMetaInt
-        var detectedCodec = initialCodec
-        var accumulator = AudioFrameAccumulator(initialCodec = detectedCodec, isReconnect = false)
+        val detectedCodec = initialCodec
+        // Pass initial healthy connection verbatim (minus ICY metadata); engage AudioFrameAccumulator
+        // ONLY on socket reconnects to cleanly discard Icecast burst headers / torn leading fragments.
+        var reconnectAccumulator: AudioFrameAccumulator? = null
         var consecutiveSwapFailures = 0
         val readBuf = ByteArray(16 * 1024)
 
-        while (!closed && !Thread.currentThread().isInterrupted) {
+        fun isSessionActive(): Boolean =
+            !closed && sessionGen.get() == myGen && !Thread.currentThread().isInterrupted
+
+        while (isSessionActive()) {
             try {
                 val upstream = currentUpstream ?: run {
                     val fresh = upstreamFactory.createDataSource()
                     fresh.open(cleanSpec)
                     currentMetaInt = headerIgnoreCase(fresh.responseHeaders, "icy-metaint")
+                        ?.trim()
                         ?.toIntOrNull() ?: 0
-                    accumulator = AudioFrameAccumulator(
+                    reconnectAccumulator = AudioFrameAccumulator(
                         initialCodec = detectedCodec,
                         isReconnect = true
                     )
@@ -275,7 +285,7 @@ internal class ResilientRadioDataSource(
                 val stripper = if (currentMetaInt > 0) IcyMetadataStripper(currentMetaInt) else null
                 var lastProgressMs = monotonicMs()
 
-                while (!closed && !Thread.currentThread().isInterrupted) {
+                while (isSessionActive()) {
                     val n = upstream.read(readBuf, 0, readBuf.size)
                     if (n == C.RESULT_END_OF_INPUT) {
                         throw EOFException("Live stream reached unexpected EOF")
@@ -288,16 +298,19 @@ internal class ResilientRadioDataSource(
                                 ring.write(chunk, off, len)
                             }
                         }
+                        val acc = reconnectAccumulator
                         if (stripper != null) {
                             stripper.process(readBuf, 0, n) { audio, off, len ->
-                                accumulator.feed(audio, off, len, writeChunk)
+                                if (acc != null) {
+                                    acc.feed(audio, off, len, writeChunk)
+                                } else {
+                                    writeChunk(audio, off, len)
+                                }
                             }
+                        } else if (acc != null) {
+                            acc.feed(readBuf, 0, n, writeChunk)
                         } else {
-                            accumulator.feed(readBuf, 0, n, writeChunk)
-                        }
-
-                        if (accumulator.detectedCodec != StreamFrameCodec.UNKNOWN) {
-                            detectedCodec = accumulator.detectedCodec
+                            writeChunk(readBuf, 0, n)
                         }
 
                         val nowMs = monotonicMs()
@@ -316,13 +329,12 @@ internal class ResilientRadioDataSource(
                 }
                 currentUpstream = null
 
-                if (closed || Thread.currentThread().isInterrupted) {
+                if (!isSessionActive()) {
                     break
                 }
 
-                if (accumulator.bypassPassthrough ||
-                    (t is HttpDataSource.InvalidResponseCodeException &&
-                        t.responseCode in setOf(401, 403, 404, 410))
+                if (t is HttpDataSource.InvalidResponseCodeException &&
+                    t.responseCode in setOf(401, 403, 404, 410)
                 ) {
                     ring.fail(t)
                     break
@@ -357,7 +369,7 @@ internal class ResilientRadioDataSource(
             currentUpstream?.close()
         } catch (_: Throwable) {
         }
-        if (!closed) {
+        if (!closed && sessionGen.get() == myGen) {
             ring.markEof()
         }
     }

@@ -16,7 +16,8 @@ data class PlaybackState(
     val volume: Float = 1.0f,
     val adaptiveMode: AdaptiveBitrateMode = AdaptiveBitrateMode.AUTO,
     val engineMode: StreamEngineMode = StreamEngineMode.AUTO_AOSP,
-    val activeEngineLabel: String = "AOSP MediaPlayer",
+    val activeEngineLabel: String = "AOSP + OkHttp Proxy",
+    val bufferHealthText: String = "Standby",
     val activeBitrateKbps: Int = 0,
     val isFallbackActive: Boolean = false,
     val abrStatusNote: String? = null,
@@ -101,6 +102,10 @@ object PlaybackStateHolder {
 
     fun updateActiveEngine(label: String) {
         _playbackState.update { it.copy(activeEngineLabel = label) }
+    }
+
+    fun updateBufferHealth(status: String) {
+        _playbackState.update { it.copy(bufferHealthText = status) }
     }
 
     fun updateFavoriteStatus(uuid: String, isFavorite: Boolean) {

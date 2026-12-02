@@ -48,6 +48,9 @@ object SharedPlayerManager {
     @Volatile
     private var audioEffectsActive: Boolean = false
 
+    @Volatile
+    private var streamOkHttpClient: OkHttpClient? = null
+
     private val streamBytesTransferred = AtomicLong(0L)
 
     @OptIn(UnstableApi::class)
@@ -65,6 +68,25 @@ object SharedPlayerManager {
             }
         }
         override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+    }
+
+    fun getStreamOkHttpClient(): OkHttpClient {
+        val existing = streamOkHttpClient
+        if (existing != null) return existing
+        synchronized(this) {
+            val doubleCheck = streamOkHttpClient
+            if (doubleCheck != null) return doubleCheck
+            return OkHttpClient.Builder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(25, TimeUnit.SECONDS)
+                .pingInterval(15, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .connectionPool(ConnectionPool(2, 2, TimeUnit.MINUTES))
+                .build()
+                .also { streamOkHttpClient = it }
+        }
     }
 
     @OptIn(UnstableApi::class)
@@ -95,34 +117,27 @@ object SharedPlayerManager {
             )
             trackSelector = selector
 
-            // Target 15s-30s stream buffer capped at 3MB RAM so 128kbps Icecast/MP3 streams survive
-            // screen-off radio scheduling without starving or exceeding the 128MB baseline budget.
+            // 20s-45s ahead buffer capped at 4MB RAM + fast 1.2s resume-after-rebuffer so brief
+            // screen-off cellular/Wi-Fi radio bursts do not drain the cushion or cause 3-4s stalls.
             val loadControl = DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15_000, 30_000, 1_500, 3_500)
-                .setTargetBufferBytes(3 * 1024 * 1024)
+                .setBufferDurationsMs(20_000, 45_000, 1_000, 1_200)
+                .setTargetBufferBytes(4 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(false)
+                .setBackBuffer(5_000, false)
                 .build()
 
-            val streamOkHttpClient = OkHttpClient.Builder()
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(20, TimeUnit.SECONDS)
-                .pingInterval(15, TimeUnit.SECONDS)
-                .retryOnConnectionFailure(true)
-                .followRedirects(true)
-                .followSslRedirects(true)
-                .connectionPool(ConnectionPool(2, 2, TimeUnit.MINUTES))
-                .build()
+            val httpClient = getStreamOkHttpClient()
 
-            val httpDataSourceFactory = OkHttpDataSource.Factory(streamOkHttpClient)
+            val httpDataSourceFactory = OkHttpDataSource.Factory(httpClient)
                 .setUserAgent("NightbandRadio/1.0 (Android; Media3; OkHttp)")
                 .setTransferListener(transferTelemetryListener)
 
             val mediaSourceFactory = DefaultMediaSourceFactory(httpDataSourceFactory)
-                .setLiveTargetOffsetMs(4_000L)
+                .setLiveTargetOffsetMs(12_000L)
 
             val liveSpeedControl = DefaultLivePlaybackSpeedControl.Builder()
-                .setFallbackMinPlaybackSpeed(0.98f)
-                .setFallbackMaxPlaybackSpeed(1.02f)
+                .setFallbackMinPlaybackSpeed(0.99f)
+                .setFallbackMaxPlaybackSpeed(1.01f)
                 .build()
 
             val player = ExoPlayer.Builder(appContext)

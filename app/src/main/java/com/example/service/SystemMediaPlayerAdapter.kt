@@ -200,6 +200,7 @@ class SystemMediaPlayerAdapter(
         lastError = null
         hasPrepared = false
         internalPlaybackState = STATE_IDLE
+        LocalStreamProxy.stop()
         releaseMediaPlayerOnly()
         invalidateState()
         return Futures.immediateVoidFuture()
@@ -211,6 +212,7 @@ class SystemMediaPlayerAdapter(
             lastError = null
             hasPrepared = false
             internalPlaybackState = STATE_IDLE
+            LocalStreamProxy.stop()
             releaseMediaPlayerOnly()
             abandonAudioFocus()
             unregisterNoisyReceiver()
@@ -227,9 +229,26 @@ class SystemMediaPlayerAdapter(
         lastError = null
         hasPrepared = false
         internalPlaybackState = STATE_BUFFERING
+        LocalStreamProxy.stop()
         releaseMediaPlayerOnly()
 
         try {
+            val rawUriString = uri.toString()
+            val shouldProxy = (rawUriString.startsWith("http://", ignoreCase = true) ||
+                rawUriString.startsWith("https://", ignoreCase = true)) &&
+                !rawUriString.contains(".m3u8", ignoreCase = true)
+
+            val targetUri: Uri = if (shouldProxy) {
+                Uri.parse(
+                    LocalStreamProxy.start(
+                        remoteUrl = rawUriString,
+                        client = SharedPlayerManager.getStreamOkHttpClient()
+                    )
+                )
+            } else {
+                uri
+            }
+
             val mp = MediaPlayer().apply {
                 setWakeMode(appContext, PowerManager.PARTIAL_WAKE_LOCK)
                 setAudioAttributes(androidAudioAttributes)
@@ -286,6 +305,7 @@ class SystemMediaPlayerAdapter(
                     if (isReleased || mediaPlayer !== mpInstance) return@setOnCompletionListener
                     hasPrepared = false
                     internalPlaybackState = STATE_ENDED
+                    LocalStreamProxy.stop()
                     unregisterNoisyReceiver()
                     invalidateState()
                 }
@@ -294,6 +314,7 @@ class SystemMediaPlayerAdapter(
                     if (isReleased || mediaPlayer !== mpInstance) return@setOnErrorListener true
                     Log.w("SystemMediaPlayer", "MediaPlayer error what=$what extra=$extra for $uri")
                     hasPrepared = false
+                    LocalStreamProxy.stop()
                     releaseMediaPlayerOnly()
                     unregisterNoisyReceiver()
                     internalPlaybackState = STATE_IDLE
@@ -310,14 +331,15 @@ class SystemMediaPlayerAdapter(
             mediaPlayer = mp
             val headers = mapOf("User-Agent" to "NightbandRadio/1.0 (Android; AOSP MediaPlayer)")
             try {
-                mp.setDataSource(appContext, uri, headers)
+                mp.setDataSource(appContext, targetUri, headers)
             } catch (_: Exception) {
-                mp.setDataSource(uri.toString())
+                mp.setDataSource(targetUri.toString())
             }
             mp.prepareAsync()
         } catch (e: Exception) {
             Log.e("SystemMediaPlayer", "Failed to prepare AOSP MediaPlayer", e)
             hasPrepared = false
+            LocalStreamProxy.stop()
             releaseMediaPlayerOnly()
             internalPlaybackState = STATE_IDLE
             lastError = PlaybackException(
@@ -363,6 +385,7 @@ class SystemMediaPlayerAdapter(
         suppressionReason = PLAYBACK_SUPPRESSION_REASON_NONE
         hasPrepared = false
         internalPlaybackState = STATE_IDLE
+        LocalStreamProxy.stop()
         releaseMediaPlayerOnly()
         abandonAudioFocus()
         unregisterNoisyReceiver()
@@ -382,6 +405,7 @@ class SystemMediaPlayerAdapter(
         playWhenReadyState = false
         hasPrepared = false
         internalPlaybackState = STATE_IDLE
+        LocalStreamProxy.stop()
         releaseMediaPlayerOnly()
         abandonAudioFocus()
         unregisterNoisyReceiver()

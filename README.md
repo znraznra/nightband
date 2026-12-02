@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="public/assets/aistudio/gemini-svg_33558e60.svg" width="96" height="96" alt="Nightband App Icon" />
+
 # Nightband
 
 **A minimalist, ultra-low-RAM internet radio streaming app for Android.**

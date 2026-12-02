@@ -1,8 +1,49 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/ic_nightband_icon"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <group
+        android:scaleX="0.68"
+        android:scaleY="0.68"
+        android:translateX="10.48"
+        android:translateY="10.48">
+
+        <!-- Center dot -->
+        <path
+            android:fillColor="#FF1C1C1E"
+            android:pathData="M64,59.5 A4.5,4.5 0 1,0 64,68.5 A4.5,4.5 0 1,0 64,59.5 Z" />
+
+        <!-- Inner 6 dots -->
+        <path
+            android:fillColor="#FF1C1C1E"
+            android:pathData="M64,41.8 A4.2,4.2 0 1,0 64,50.2 A4.2,4.2 0 1,0 64,41.8 Z
+                M79.6,50.8 A4.2,4.2 0 1,0 79.6,59.2 A4.2,4.2 0 1,0 79.6,50.8 Z
+                M79.6,68.8 A4.2,4.2 0 1,0 79.6,77.2 A4.2,4.2 0 1,0 79.6,68.8 Z
+                M64,77.8 A4.2,4.2 0 1,0 64,86.2 A4.2,4.2 0 1,0 64,77.8 Z
+                M48.4,68.8 A4.2,4.2 0 1,0 48.4,77.2 A4.2,4.2 0 1,0 48.4,68.8 Z
+                M48.4,50.8 A4.2,4.2 0 1,0 48.4,59.2 A4.2,4.2 0 1,0 48.4,50.8 Z" />
+
+        <!-- Outer 11 muted dots -->
+        <path
+            android:fillColor="#FF8E8E93"
+            android:pathData="M64,24.4 A3.6,3.6 0 1,0 64,31.6 A3.6,3.6 0 1,0 64,24.4 Z
+                M95.2,42.4 A3.6,3.6 0 1,0 95.2,49.6 A3.6,3.6 0 1,0 95.2,42.4 Z
+                M100,60.4 A3.6,3.6 0 1,0 100,67.6 A3.6,3.6 0 1,0 100,60.4 Z
+                M95.2,78.4 A3.6,3.6 0 1,0 95.2,85.6 A3.6,3.6 0 1,0 95.2,78.4 Z
+                M82,91.6 A3.6,3.6 0 1,0 82,98.8 A3.6,3.6 0 1,0 82,91.6 Z
+                M64,96.4 A3.6,3.6 0 1,0 64,103.6 A3.6,3.6 0 1,0 64,96.4 Z
+                M46,91.6 A3.6,3.6 0 1,0 46,98.8 A3.6,3.6 0 1,0 46,91.6 Z
+                M32.8,78.4 A3.6,3.6 0 1,0 32.8,85.6 A3.6,3.6 0 1,0 32.8,78.4 Z
+                M28,60.4 A3.6,3.6 0 1,0 28,67.6 A3.6,3.6 0 1,0 28,60.4 Z
+                M32.8,42.4 A3.6,3.6 0 1,0 32.8,49.6 A3.6,3.6 0 1,0 32.8,42.4 Z
+                M46,29.2 A3.6,3.6 0 1,0 46,36.4 A3.6,3.6 0 1,0 46,29.2 Z" />
+
+        <!-- Signature red accent dot -->
+        <path
+            android:fillColor="#FFFF3B30"
+            android:pathData="M82,29.2 A3.6,3.6 0 1,0 82,36.4 A3.6,3.6 0 1,0 82,29.2 Z" />
+    </group>
+</vector>

@@ -242,6 +242,7 @@ fun StatusScreen(
                     }
                 }
                 StatusRow("Active Engine", playbackState.activeEngineLabel, WarmGold)
+                StatusRow("Buffer Cushion", playbackState.bufferHealthText)
                 StatusRow("Stream Quality Guard", playbackState.adaptiveMode.label)
                 StatusRow("Visualizer Throttle", "30 FPS (33ms · 0-alloc)")
             }

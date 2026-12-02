@@ -68,6 +68,7 @@ class PreloadCushionLoadControlTest {
         var nowMs = 1_000L
         val loadControl = buildLoadControl { nowMs }
         loadControl.onPrepared(PlayerId.UNSET)
+        loadControl.resetPreloadWindow(isHls = false)
 
         assertFalse(loadControl.shouldStartPlayback(params(1_000_000L)))
         assertFalse(loadControl.shouldStartPlayback(params(2_000_000L)))
@@ -78,28 +79,37 @@ class PreloadCushionLoadControlTest {
     }
 
     @Test
-    fun `releases early when live HLS buffer plateaus below 12s`() {
+    fun `releases early on plateau only for HLS streams`() {
         var nowMs = 1_000L
         val loadControl = buildLoadControl { nowMs }
         loadControl.onPrepared(PlayerId.UNSET)
 
-        assertFalse(loadControl.shouldStartPlayback(params(6_000_000L)))
-        nowMs = 3_000L
+        // Progressive Icecast: 2.5s stall at 6s must NOT trigger early plateau release
+        loadControl.resetPreloadWindow(isHls = false)
         assertFalse(loadControl.shouldStartPlayback(params(6_000_000L)))
         nowMs = 3_600L
+        assertFalse(loadControl.shouldStartPlayback(params(6_000_000L)))
+
+        // HLS playlist: 2.5s plateau >= 3.5s releases cleanly
+        loadControl.resetPreloadWindow(isHls = true)
+        assertFalse(loadControl.shouldStartPlayback(params(6_000_000L)))
+        nowMs += 2_600L
         assertTrue(loadControl.shouldStartPlayback(params(6_000_000L)))
     }
 
     @Test
-    fun `uses 6s rebuffer target and 14s initial timeout`() {
+    fun `requires 10s cushion on rebuffer and honors wall-clock timeouts`() {
         var nowMs = 1_000L
         val loadControl = buildLoadControl { nowMs }
         loadControl.onPrepared(PlayerId.UNSET)
+        loadControl.resetPreloadWindow(isHls = false)
 
-        assertFalse(loadControl.shouldStartPlayback(params(3_000_000L, rebuffering = true)))
-        assertTrue(loadControl.shouldStartPlayback(params(6_000_000L, rebuffering = true)))
+        assertFalse(loadControl.shouldStartPlayback(params(6_000_000L, rebuffering = true)))
+        nowMs += 3_000L
+        assertFalse(loadControl.shouldStartPlayback(params(8_000_000L, rebuffering = true)))
+        assertTrue(loadControl.shouldStartPlayback(params(10_000_000L, rebuffering = true)))
 
-        loadControl.resetPreloadWindow()
+        loadControl.resetPreloadWindow(isHls = false)
         assertFalse(loadControl.shouldStartPlayback(params(2_000_000L, rebuffering = false)))
         nowMs += 14_100L
         assertTrue(loadControl.shouldStartPlayback(params(2_000_000L, rebuffering = false)))

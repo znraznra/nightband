@@ -580,6 +580,9 @@ class RadioPlayerService : MediaSessionService() {
                     }
                     aospPlayer = null
 
+                    SharedPlayerManager.onStreamDiagnostic = { msg ->
+                        PlaybackStateHolder.recordDiagnostic(msg)
+                    }
                     val exo = SharedPlayerManager.getOrCreatePlayer(this).also { player ->
                         player.removeListener(playerListener)
                         player.addListener(playerListener)
@@ -1111,7 +1114,9 @@ class RadioPlayerService : MediaSessionService() {
         val player = ensureActiveEngine(useExo)
         if (useExo) {
             SharedPlayerManager.consumeTransferredBytes()
-            SharedPlayerManager.resetPreloadWindow()
+            SharedPlayerManager.resetPreloadWindow(
+                isHls = url.contains(".m3u8", ignoreCase = true)
+            )
         }
 
         val mediaItem = buildMediaItem(url, name, country)

@@ -13,7 +13,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLivePlaybackSpeedControl
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -73,14 +72,17 @@ object SharedPlayerManager {
     @Volatile
     private var preloadLoadControl: PreloadCushionLoadControl? = null
 
+    @Volatile
+    var onStreamDiagnostic: ((String) -> Unit)? = null
+
     private val streamBytesTransferred = AtomicLong(0L)
     private val streamThreadCounter = AtomicInteger(0)
 
     /**
      * Wraps [DefaultLoadControl] to silently preload up to a 12-second forward cushion
-     * before unmuting initial playback (and up to 6 seconds after any mid-stream rebuffer),
-     * while gracefully starting early if a live HLS playlist plateaus below 12 seconds
-     * or hits a 14-second wall-clock preload cap.
+     * before starting initial playback (and 10 seconds after any mid-stream rebuffer),
+     * while allowing early start only when a live HLS playlist plateaus below 12 seconds
+     * or any stream hits the wall-clock preload cap.
      *
      * Note: Media3's [LoadControl] declares most lifecycle methods as Java `default` methods
      * (throwing IllegalStateException if unimplemented), so every active method MUST be
@@ -95,9 +97,11 @@ object SharedPlayerManager {
         private var waitStartMs: Long = 0L
         private var lastGrowthMs: Long = 0L
         private var peakBufferedUs: Long = 0L
+        private var isHlsStream: Boolean = false
 
         @Synchronized
-        fun resetPreloadWindow() {
+        fun resetPreloadWindow(isHls: Boolean = isHlsStream) {
+            isHlsStream = isHls
             waitStartMs = 0L
             lastGrowthMs = 0L
             peakBufferedUs = 0L
@@ -148,10 +152,10 @@ object SharedPlayerManager {
 
             val nowMs = clockMs()
             val bufferedUs = parameters.bufferedDurationUs
-            val targetUs = if (parameters.rebuffering) 6_000_000L else 12_000_000L
-            val maxWaitMs = if (parameters.rebuffering) 7_500L else 14_000L
-            val plateauMs = if (parameters.rebuffering) 2_000L else 2_500L
-            val plateauFloorUs = if (parameters.rebuffering) 1_500_000L else 3_500_000L
+            val targetUs = if (parameters.rebuffering) 10_000_000L else 12_000_000L
+            val maxWaitMs = if (parameters.rebuffering) 12_000L else 14_000L
+            val plateauMs = 2_500L
+            val plateauFloorUs = 3_500_000L
 
             if (bufferedUs >= targetUs) {
                 resetPreloadWindow()
@@ -171,7 +175,9 @@ object SharedPlayerManager {
             }
 
             val timedOut = (nowMs - waitStartMs) >= maxWaitMs
-            val plateaued = bufferedUs >= plateauFloorUs && (nowMs - lastGrowthMs) >= plateauMs
+            val plateaued = isHlsStream &&
+                bufferedUs >= plateauFloorUs &&
+                (nowMs - lastGrowthMs) >= plateauMs
 
             if (timedOut || plateaued) {
                 resetPreloadWindow()
@@ -181,8 +187,8 @@ object SharedPlayerManager {
         }
     }
 
-    fun resetPreloadWindow() {
-        preloadLoadControl?.resetPreloadWindow()
+    fun resetPreloadWindow(isHls: Boolean = false) {
+        preloadLoadControl?.resetPreloadWindow(isHls)
     }
 
     @OptIn(UnstableApi::class)
@@ -267,9 +273,8 @@ object SharedPlayerManager {
             return OkHttpClient.Builder()
                 .dispatcher(Dispatcher(streamExecutor))
                 .socketFactory(StreamSocketFactory())
-                .connectTimeout(12, TimeUnit.SECONDS)
-                .readTimeout(30, TimeUnit.SECONDS)
-                .pingInterval(15, TimeUnit.SECONDS)
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(6, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
                 .followRedirects(true)
                 .followSslRedirects(true)
@@ -346,11 +351,15 @@ object SharedPlayerManager {
 
             val httpClient = getStreamOkHttpClient()
 
-            val httpDataSourceFactory = OkHttpDataSource.Factory(httpClient)
-                .setUserAgent("NightbandRadio/1.0 (Android; Media3; OkHttp)")
-                .setTransferListener(transferTelemetryListener)
+            val resilientDataSourceFactory = ResilientRadioDataSource.Factory(
+                httpClient = httpClient,
+                userAgent = "NightbandRadio/1.0 (Android; Media3; OkHttp)",
+                transferListener = transferTelemetryListener,
+                onDiagnostic = { msg -> onStreamDiagnostic?.invoke(msg) }
+            )
 
-            val mediaSourceFactory = DefaultMediaSourceFactory(httpDataSourceFactory)
+            val mediaSourceFactory = DefaultMediaSourceFactory(resilientDataSourceFactory)
+                .setLoadErrorHandlingPolicy(RadioLoadErrorHandlingPolicy())
 
             // Disable live-edge speed-ups (1.0f min/max) so ExoPlayer plays at natural rate
             // instead of burning through its own forward buffer cushion while the screen is off.

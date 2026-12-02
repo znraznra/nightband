@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -81,6 +82,7 @@ class RadioPlayerService : MediaSessionService() {
     private var fallbackLookupJob: Job? = null
     private var reconnectRunnable: Runnable? = null
     private var pendingStallRunnable: Runnable? = null
+    private var focusRegainRunnable: Runnable? = null
 
     private var cpuWakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
@@ -169,6 +171,7 @@ class RadioPlayerService : MediaSessionService() {
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (playWhenReady) cancelFocusRegainCheck()
             val reasonLabel = when (reason) {
                 Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS -> "AUDIO_FOCUS_LOSS"
                 Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY -> "BECOMING_NOISY"
@@ -179,7 +182,12 @@ class RadioPlayerService : MediaSessionService() {
             }
             if (!playWhenReady && PlaybackPersistence.wasPlaying(this@RadioPlayerService)) {
                 PlaybackStateHolder.recordDiagnostic("Paused ($reasonLabel)")
-                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS &&
+                    PlaybackPersistence.isResilientBetaEnabled(this@RadioPlayerService)
+                ) {
+                    // Beta: keep intent, locks and watchdog, and resume once the other app goes quiet.
+                    scheduleFocusRegainCheck(0)
+                } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
                     reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
                 ) {
                     PlaybackPersistence.savePlayingIntent(this@RadioPlayerService, false)
@@ -331,6 +339,8 @@ class RadioPlayerService : MediaSessionService() {
         private const val WIFI_LOCK_TAG = "com.aistudio.nightband.ntbnd:PlaybackWifiLock"
 
         private const val STALL_WINDOW_MS = 180_000L
+        private const val FOCUS_REGAIN_POLL_MS = 3_000L
+        private const val FOCUS_REGAIN_MAX_ATTEMPTS = 15
         private const val STALL_THRESHOLD = 3
 
         fun playStream(
@@ -415,6 +425,9 @@ class RadioPlayerService : MediaSessionService() {
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        PlaybackStateHolder.recordDiagnostic(
+            "Service created (resilient beta=${PlaybackPersistence.isResilientBetaEnabled(this)})"
+        )
         createNotificationChannel()
         AudioFxManager.init(this)
 
@@ -1019,11 +1032,14 @@ class RadioPlayerService : MediaSessionService() {
         try {
             if (wifiLock == null) {
                 val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                val lockMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                } else {
-                    @Suppress("DEPRECATION")
-                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                // FULL_LOW_LATENCY only stays active while the app is foreground AND the screen is on,
+                // so it does nothing for a screen-off radio. Beta mode uses HIGH_PERF like RadioDroid,
+                // which keeps working with the screen off.
+                @Suppress("DEPRECATION")
+                val lockMode = when {
+                    PlaybackPersistence.isResilientBetaEnabled(this) -> WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                    else -> WifiManager.WIFI_MODE_FULL_HIGH_PERF
                 }
                 wifiLock = wm?.createWifiLock(lockMode, WIFI_LOCK_TAG)?.apply {
                     setReferenceCounted(false)
@@ -1185,7 +1201,48 @@ class RadioPlayerService : MediaSessionService() {
         mainHandler.postDelayed(runnable, delayMs)
     }
 
+    /**
+     * Beta: after a permanent audio focus loss (another app grabbed focus, for example a notification
+     * or assistant), poll briefly and resume the stream once nothing else is playing music. Gives up
+     * after FOCUS_REGAIN_MAX_ATTEMPTS so we never fight a user who really switched to another player.
+     */
+    private fun scheduleFocusRegainCheck(attempt: Int) {
+        cancelFocusRegainCheck()
+        val runnable = Runnable {
+            focusRegainRunnable = null
+            val player = activePlayer ?: return@Runnable
+            if (!PlaybackPersistence.wasPlaying(this@RadioPlayerService) || player.playWhenReady) return@Runnable
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (am != null && !am.isMusicActive) {
+                val url = activeUrl
+                if (!url.isNullOrBlank()) {
+                    PlaybackStateHolder.recordDiagnostic("Focus regained, resuming (${engineTag()})")
+                    acquireScreenOffLocks()
+                    ensureForegroundStarted(activeStationName)
+                    startStreamPlayback(url, activeStationName, activeCountry)
+                    return@Runnable
+                }
+            }
+            if (attempt + 1 < FOCUS_REGAIN_MAX_ATTEMPTS) {
+                scheduleFocusRegainCheck(attempt + 1)
+            } else {
+                PlaybackStateHolder.recordDiagnostic("Focus not regained, staying paused")
+                PlaybackPersistence.savePlayingIntent(this@RadioPlayerService, false)
+                stopScreenOffWatchdog()
+                releaseScreenOffLocks()
+            }
+        }
+        focusRegainRunnable = runnable
+        mainHandler.postDelayed(runnable, FOCUS_REGAIN_POLL_MS)
+    }
+
+    private fun cancelFocusRegainCheck() {
+        focusRegainRunnable?.let { mainHandler.removeCallbacks(it) }
+        focusRegainRunnable = null
+    }
+
     private fun cancelScheduledReconnect() {
+        cancelFocusRegainCheck()
         reconnectRunnable?.let { mainHandler.removeCallbacks(it) }
         reconnectRunnable = null
     }

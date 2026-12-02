@@ -1,6 +1,8 @@
 package com.example.service
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
@@ -359,7 +361,12 @@ object SharedPlayerManager {
                 .setTransferListener(transferTelemetryListener)
 
             val mediaSourceFactory = DefaultMediaSourceFactory(okHttpDataSourceFactory)
-                .setLoadErrorHandlingPolicy(RadioLoadErrorHandlingPolicy())
+                .setLoadErrorHandlingPolicy(
+                    RadioLoadErrorHandlingPolicy(
+                        resilient = PlaybackPersistence.isResilientBetaEnabled(appContext),
+                        isOnline = { hasNetwork(appContext) }
+                    )
+                )
 
             // Disable live-edge speed-ups (1.0f min/max) so ExoPlayer plays at natural rate
             // instead of burning through its own forward buffer cushion while the screen is off.
@@ -392,6 +399,14 @@ object SharedPlayerManager {
             applyTrackParameters()
             return player
         }
+    }
+
+    private fun hasNetwork(context: Context): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return true
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     fun consumeTransferredBytes(): Long = streamBytesTransferred.getAndSet(0L)

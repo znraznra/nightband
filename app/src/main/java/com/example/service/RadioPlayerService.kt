@@ -182,14 +182,10 @@ class RadioPlayerService : MediaSessionService() {
             }
             if (!playWhenReady && PlaybackPersistence.wasPlaying(this@RadioPlayerService)) {
                 PlaybackStateHolder.recordDiagnostic("Paused ($reasonLabel)")
-                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS &&
-                    PlaybackPersistence.isResilientBetaEnabled(this@RadioPlayerService)
-                ) {
-                    // Beta: keep intent, locks and watchdog, and resume once the other app goes quiet.
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) {
+                    // Keep intent, locks and watchdog, and resume once the other app goes quiet.
                     scheduleFocusRegainCheck(0)
-                } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
-                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
-                ) {
+                } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
                     PlaybackPersistence.savePlayingIntent(this@RadioPlayerService, false)
                     stopScreenOffWatchdog()
                     releaseScreenOffLocks()
@@ -425,9 +421,7 @@ class RadioPlayerService : MediaSessionService() {
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
-        PlaybackStateHolder.recordDiagnostic(
-            "Service created (resilient beta=${PlaybackPersistence.isResilientBetaEnabled(this)})"
-        )
+        PlaybackStateHolder.recordDiagnostic("Service created")
         createNotificationChannel()
         AudioFxManager.init(this)
 
@@ -1033,14 +1027,10 @@ class RadioPlayerService : MediaSessionService() {
             if (wifiLock == null) {
                 val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
                 // FULL_LOW_LATENCY only stays active while the app is foreground AND the screen is on,
-                // so it does nothing for a screen-off radio. Beta mode uses HIGH_PERF like RadioDroid,
-                // which keeps working with the screen off.
+                // so it does nothing for a screen-off radio. HIGH_PERF (what RadioDroid uses) keeps
+                // working with the screen off.
                 @Suppress("DEPRECATION")
-                val lockMode = when {
-                    PlaybackPersistence.isResilientBetaEnabled(this) -> WifiManager.WIFI_MODE_FULL_HIGH_PERF
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                    else -> WifiManager.WIFI_MODE_FULL_HIGH_PERF
-                }
+                val lockMode = WifiManager.WIFI_MODE_FULL_HIGH_PERF
                 wifiLock = wm?.createWifiLock(lockMode, WIFI_LOCK_TAG)?.apply {
                     setReferenceCounted(false)
                 }
@@ -1202,7 +1192,7 @@ class RadioPlayerService : MediaSessionService() {
     }
 
     /**
-     * Beta: after a permanent audio focus loss (another app grabbed focus, for example a notification
+     * After a permanent audio focus loss (another app grabbed focus, for example a notification
      * or assistant), poll briefly and resume the stream once nothing else is playing music. Gives up
      * after FOCUS_REGAIN_MAX_ATTEMPTS so we never fight a user who really switched to another player.
      */

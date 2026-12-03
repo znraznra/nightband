@@ -362,10 +362,7 @@ object SharedPlayerManager {
 
             val mediaSourceFactory = DefaultMediaSourceFactory(okHttpDataSourceFactory)
                 .setLoadErrorHandlingPolicy(
-                    RadioLoadErrorHandlingPolicy(
-                        resilient = PlaybackPersistence.isResilientBetaEnabled(appContext),
-                        isOnline = { hasNetwork(appContext) }
-                    )
+                    RadioLoadErrorHandlingPolicy(isOnline = { hasNetwork(appContext) })
                 )
 
             // Disable live-edge speed-ups (1.0f min/max) so ExoPlayer plays at natural rate

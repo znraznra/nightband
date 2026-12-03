@@ -26,19 +26,20 @@ import java.net.SocketTimeoutException
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
+private const val MAX_LOAD_RETRIES = 60
+
 /**
- * Custom load error policy that aggressively retries transient HLS segment timeouts and
- * network glitches inside the 12-second buffer cushion instead of letting ExoPlayer stall at 0ms.
+ * Load error policy modelled on RadioDroid: keep retrying a failed stream load in place instead of
+ * surfacing a player error that tears the stream down. That is roughly 2 minutes of retries while
+ * online and 3 minutes while offline, so screen-off network gaps are waited out and the buffered
+ * audio keeps playing underneath.
  */
 @OptIn(UnstableApi::class)
 internal class RadioLoadErrorHandlingPolicy(
-    private val resilient: Boolean = false,
     private val isOnline: () -> Boolean = { true }
-) : DefaultLoadErrorHandlingPolicy(8) {
+) : DefaultLoadErrorHandlingPolicy(MAX_LOAD_RETRIES) {
 
-    // Resilient (beta) mode mirrors RadioDroid: keep retrying the load in place instead of surfacing
-    // a player error that tears the stream down. Roughly 2 minutes online or 3 minutes while offline.
-    override fun getMinimumLoadableRetryCount(dataType: Int): Int = if (resilient) 60 else 8
+    override fun getMinimumLoadableRetryCount(dataType: Int): Int = MAX_LOAD_RETRIES
 
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val ex = loadErrorInfo.exception
@@ -55,23 +56,14 @@ internal class RadioLoadErrorHandlingPolicy(
         ) {
             return C.TIME_UNSET
         }
-        if (resilient) {
-            // Each retry is a real reconnect attempt, so a wrong "offline" guess only slows retries down.
-            if (!isOnline()) return 3_000L
-            return when (loadErrorInfo.errorCount) {
-                1 -> 100L
-                2 -> 250L
-                3 -> 600L
-                4 -> 1_200L
-                else -> 2_000L
-            }
-        }
+        // Each retry is a real reconnect attempt, so a wrong "offline" guess only slows retries down.
+        if (!isOnline()) return 3_000L
         return when (loadErrorInfo.errorCount) {
-            1 -> 250L
-            2 -> 600L
-            3 -> 1_200L
-            4 -> 2_000L
-            else -> 3_000L
+            1 -> 100L
+            2 -> 250L
+            3 -> 600L
+            4 -> 1_200L
+            else -> 2_000L
         }
     }
 }

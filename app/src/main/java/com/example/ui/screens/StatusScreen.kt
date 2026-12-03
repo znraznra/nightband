@@ -266,39 +266,6 @@ fun StatusScreen(
 
             HorizontalDivider(color = NightOutline, thickness = 0.75.dp)
 
-            var resilientBeta by remember {
-                mutableStateOf(com.example.service.PlaybackPersistence.isResilientBetaEnabled(context))
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Resilient Playback (BETA)",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = NightOnCanvas
-                    )
-                    Text(
-                        text = "High-perf Wi-Fi lock, longer in-place stream retries, auto-resume after audio focus loss. Applies on next playback start.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = NightOnSurfaceMuted
-                    )
-                }
-                Switch(
-                    checked = resilientBeta,
-                    onCheckedChange = { enabled ->
-                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                        resilientBeta = enabled
-                        com.example.service.PlaybackPersistence.setResilientBetaEnabled(context, enabled)
-                    },
-                    modifier = Modifier.testTag("resilient_beta_switch")
-                )
-            }
-
-            HorizontalDivider(color = NightOutline, thickness = 0.75.dp)
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,

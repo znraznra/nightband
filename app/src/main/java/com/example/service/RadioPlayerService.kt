@@ -37,6 +37,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSourceException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -45,10 +46,8 @@ import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.example.MainActivity
-import com.example.NightbandApp
 import com.example.R
 import com.example.audio.AudioFxManager
-import com.example.data.db.StationEntity
 import com.example.widget.NightbandWidgetProvider
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -62,6 +61,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.IOException
 
 class RadioPlayerService : MediaSessionService() {
 
@@ -75,13 +75,9 @@ class RadioPlayerService : MediaSessionService() {
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var batteryReceiver: BroadcastReceiver? = null
-    private var dozeReceiver: BroadcastReceiver? = null
     private var screenReceiver: BroadcastReceiver? = null
     private var widgetTickerJob: Job? = null
-    private var watchdogJob: Job? = null
-    private var fallbackLookupJob: Job? = null
     private var reconnectRunnable: Runnable? = null
-    private var pendingStallRunnable: Runnable? = null
     private var focusRegainRunnable: Runnable? = null
 
     private var cpuWakeLock: PowerManager.WakeLock? = null
@@ -98,14 +94,8 @@ class RadioPlayerService : MediaSessionService() {
     private var activeCountry: String = "Live Stream"
     private var triedFallback = false
     private var reconnectAttempts = 0
-
-    // Rolling stall detector & watchdog timestamps
     private var hasStartedCurrentStream = false
-    private var bufferingSinceMs = 0L
-    private var lastWatchdogWallMs = 0L
-    private var lastWatchdogCpuMs = 0L
-    private val recentStallTimestamps = ArrayDeque<Long>(4)
-    private var degradedActiveForCurrentStation = false
+
     @Volatile
     private var isInternalRestart = false
 
@@ -114,15 +104,13 @@ class RadioPlayerService : MediaSessionService() {
             PlaybackStateHolder.updatePlaying(isPlaying)
             if (isPlaying) {
                 hasStartedCurrentStream = true
-                bufferingSinceMs = 0L
                 reconnectAttempts = 0
                 acquireScreenOffLocks()
                 startWidgetTicker()
-                startScreenOffWatchdog()
+                publishBufferHealth()
             } else {
                 stopWidgetTicker()
                 if (!PlaybackPersistence.wasPlaying(this@RadioPlayerService)) {
-                    stopScreenOffWatchdog()
                     releaseScreenOffLocks()
                 }
             }
@@ -154,13 +142,8 @@ class RadioPlayerService : MediaSessionService() {
             }
             if (detectedBitrateKbps > 0) {
                 val mode = PlaybackStateHolder.playbackState.value.adaptiveMode
-                val note = when {
-                    PlaybackStateHolder.playbackState.value.isFallbackActive ->
-                        PlaybackStateHolder.playbackState.value.abrStatusNote
-                    degradedActiveForCurrentStation ->
-                        "ABR · Downshifted to ${detectedBitrateKbps} kbps"
-                    mode == AdaptiveBitrateMode.LOW_BANDWIDTH ->
-                        "Low-BW Cap · ${detectedBitrateKbps} kbps"
+                val note = when (mode) {
+                    AdaptiveBitrateMode.LOW_BANDWIDTH -> "Low-BW Cap · $detectedBitrateKbps kbps"
                     else -> PlaybackStateHolder.playbackState.value.abrStatusNote
                 }
                 PlaybackStateHolder.updateAdaptiveStatus(
@@ -183,11 +166,9 @@ class RadioPlayerService : MediaSessionService() {
             if (!playWhenReady && PlaybackPersistence.wasPlaying(this@RadioPlayerService)) {
                 PlaybackStateHolder.recordDiagnostic("Paused ($reasonLabel)")
                 if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) {
-                    // Keep intent, locks and watchdog, and resume once the other app goes quiet.
                     scheduleFocusRegainCheck(0)
                 } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
                     PlaybackPersistence.savePlayingIntent(this@RadioPlayerService, false)
-                    stopScreenOffWatchdog()
                     releaseScreenOffLocks()
                 }
             }
@@ -203,9 +184,6 @@ class RadioPlayerService : MediaSessionService() {
         override fun onPlaybackStateChanged(playbackState: Int) {
             when (playbackState) {
                 Player.STATE_BUFFERING -> {
-                    if (bufferingSinceMs == 0L) {
-                        bufferingSinceMs = SystemClock.elapsedRealtime()
-                    }
                     PlaybackStateHolder.updateBuffering(true)
                     if (hasStartedCurrentStream) {
                         val bufDetail = if (usingExoPlayer) {
@@ -214,13 +192,11 @@ class RadioPlayerService : MediaSessionService() {
                             "AOSP"
                         }
                         PlaybackStateHolder.recordDiagnostic("Rebuffering ($bufDetail)")
-                        scheduleDebouncedStallCheck()
                     }
                 }
                 Player.STATE_READY -> {
-                    cancelDebouncedStallCheck()
-                    bufferingSinceMs = 0L
                     PlaybackStateHolder.updateBuffering(false)
+                    PlaybackStateHolder.updateError(null)
                     reconnectAttempts = 0
                     val readyDetail = if (usingExoPlayer) {
                         "Exo, buf=${exoPlayer?.totalBufferedDuration ?: 0L}ms"
@@ -235,8 +211,6 @@ class RadioPlayerService : MediaSessionService() {
                     }
                 }
                 Player.STATE_ENDED -> {
-                    cancelDebouncedStallCheck()
-                    bufferingSinceMs = 0L
                     PlaybackStateHolder.updateBuffering(false)
                     PlaybackStateHolder.updatePlaying(false)
                     PlaybackStateHolder.updateBufferHealth("Standby")
@@ -244,13 +218,10 @@ class RadioPlayerService : MediaSessionService() {
                     if (PlaybackPersistence.wasPlaying(this@RadioPlayerService)) {
                         scheduleReconnect()
                     } else {
-                        stopScreenOffWatchdog()
                         releaseScreenOffLocks()
                     }
                 }
                 Player.STATE_IDLE -> {
-                    cancelDebouncedStallCheck()
-                    bufferingSinceMs = 0L
                     PlaybackStateHolder.updateBuffering(false)
                     val player = activePlayer
                     if (!isInternalRestart &&
@@ -271,10 +242,16 @@ class RadioPlayerService : MediaSessionService() {
             NightbandWidgetProvider.updateAllWidgets(this@RadioPlayerService)
         }
 
+        @OptIn(UnstableApi::class)
         override fun onPlayerError(error: PlaybackException) {
             PlaybackStateHolder.recordDiagnostic("Error (${engineTag()}): ${error.errorCodeName}")
-            if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && usingExoPlayer) {
-                Log.w("RadioPlayerService", "Behind live window — seeking to live edge")
+            val causeIo = error.cause as? IOException
+            val isLiveWindowOrRange = error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
+                (causeIo != null && DataSourceException.isCausedByPositionOutOfRange(causeIo))
+            if (isLiveWindowOrRange && usingExoPlayer) {
+                Log.w("RadioPlayerService", "Live edge reset (${error.errorCodeName})")
+                PlaybackStateHolder.recordDiagnostic("Live-edge seekToDefaultPosition")
                 activePlayer?.let { p ->
                     p.seekToDefaultPosition()
                     p.prepare()
@@ -283,7 +260,7 @@ class RadioPlayerService : MediaSessionService() {
                 return
             }
 
-            // In Auto (AOSP) mode, fall back transparently to ExoPlayer + OkHttp if AOSP rejects a stream format
+            // In Auto (AOSP) mode, fall back to Media3 ExoPlayer if AOSP rejects a stream format
             val engineMode = PlaybackPersistence.loadEngineMode(this@RadioPlayerService)
             if (!usingExoPlayer &&
                 engineMode == StreamEngineMode.AUTO_AOSP &&
@@ -293,7 +270,7 @@ class RadioPlayerService : MediaSessionService() {
                 val url = activeUrl
                 if (!url.isNullOrBlank()) {
                     aospFailedForCurrentStation = true
-                    PlaybackStateHolder.recordDiagnostic("AOSP error -> ExoPlayer fallback")
+                    PlaybackStateHolder.recordDiagnostic("AOSP error -> Media3 Exo fallback")
                     startStreamPlayback(url, activeStationName, activeCountry, forceExoPlayer = true)
                     return
                 }
@@ -302,15 +279,13 @@ class RadioPlayerService : MediaSessionService() {
             val fb = fallbackUrl
             if (!triedFallback && !fb.isNullOrBlank() && fb != activeUrl) {
                 triedFallback = true
-                Log.w("RadioPlayerService", "Primary stream failed, retrying fallback URL")
+                Log.w("RadioPlayerService", "Primary stream failed, retrying station fallback URL")
                 startStreamPlayback(fb, activeStationName, activeCountry)
             } else if (PlaybackPersistence.wasPlaying(this@RadioPlayerService)) {
-                recordRebufferStallAndAdapt()
                 scheduleReconnect()
             } else {
                 Log.e("RadioPlayerService", "Playback error: ${error.errorCodeName}", error)
                 PlaybackStateHolder.updateError("Stream unavailable (${error.errorCodeName})")
-                stopScreenOffWatchdog()
                 releaseScreenOffLocks()
                 NightbandWidgetProvider.updateAllWidgets(this@RadioPlayerService)
             }
@@ -334,10 +309,8 @@ class RadioPlayerService : MediaSessionService() {
         private const val WAKE_LOCK_TAG = "com.aistudio.nightband.ntbnd:PlaybackWakeLock"
         private const val WIFI_LOCK_TAG = "com.aistudio.nightband.ntbnd:PlaybackWifiLock"
 
-        private const val STALL_WINDOW_MS = 180_000L
         private const val FOCUS_REGAIN_POLL_MS = 3_000L
         private const val FOCUS_REGAIN_MAX_ATTEMPTS = 15
-        private const val STALL_THRESHOLD = 3
 
         fun playStream(
             context: Context,
@@ -368,7 +341,7 @@ class RadioPlayerService : MediaSessionService() {
                     ContextCompat.startForegroundService(context, intent)
                 } else {
                     val label = if (mode == StreamEngineMode.EXOPLAYER_OKHTTP) {
-                        "ExoPlayer + OkHttp"
+                        "Media3 Exo"
                     } else {
                         "AOSP Direct"
                     }
@@ -542,7 +515,6 @@ class RadioPlayerService : MediaSessionService() {
 
         registerNetworkCallback()
         registerBatteryReceiver()
-        registerDozeReceiver()
         registerScreenReceiver()
         publishGuardStatus()
     }
@@ -599,14 +571,14 @@ class RadioPlayerService : MediaSessionService() {
                     SharedPlayerManager.setAudioEffectsActive(AudioFxManager.state.value.fxEnabled)
                     SharedPlayerManager.setAdaptiveConstraints(
                         mode = adaptiveMode,
-                        degradedConnection = adaptiveMode == AdaptiveBitrateMode.LOW_BANDWIDTH || degradedActiveForCurrentStation
+                        degradedConnection = adaptiveMode == AdaptiveBitrateMode.LOW_BANDWIDTH
                     )
 
                     exoPlayer = exo
                     activePlayer = exo
                     usingExoPlayer = true
-                    PlaybackStateHolder.updateActiveEngine("ExoPlayer + OkHttp")
-                    PlaybackStateHolder.recordDiagnostic("Engine -> ExoPlayer + OkHttp")
+                    PlaybackStateHolder.updateActiveEngine("Media3 Exo")
+                    PlaybackStateHolder.recordDiagnostic("Engine -> Media3 Exo")
                 } catch (t: Throwable) {
                     Log.e("RadioPlayerService", "ExoPlayer init failed; falling back to AOSP Direct", t)
                     PlaybackStateHolder.recordDiagnostic("Exo init failed (${t.javaClass.simpleName}) -> AOSP")
@@ -668,8 +640,6 @@ class RadioPlayerService : MediaSessionService() {
                 PlaybackPersistence.savePlayingIntent(this@RadioPlayerService, false)
                 wasPlayingBeforeNetworkLoss = false
                 cancelScheduledReconnect()
-                stopScreenOffWatchdog()
-                fallbackLookupJob?.cancel()
                 super.pause()
                 releaseScreenOffLocks()
                 NightbandWidgetProvider.updateAllWidgets(this@RadioPlayerService)
@@ -678,7 +648,6 @@ class RadioPlayerService : MediaSessionService() {
             override fun play() {
                 PlaybackPersistence.savePlayingIntent(this@RadioPlayerService, true)
                 acquireScreenOffLocks()
-                startScreenOffWatchdog()
                 if (mediaItemCount == 0 || playbackState == Player.STATE_IDLE) {
                     val last = PlaybackPersistence.loadLastStation(this@RadioPlayerService)
                     val resumeUrl = activeUrl ?: last?.let { it.urlResolved.ifBlank { it.url } }
@@ -736,7 +705,6 @@ class RadioPlayerService : MediaSessionService() {
                 aospFailedForCurrentStation = false
                 acquireScreenOffLocks()
                 ensureForegroundStarted(last.name)
-                startScreenOffWatchdog()
                 startStreamPlayback(url, last.name, last.country)
             } else {
                 stopSelf()
@@ -758,8 +726,6 @@ class RadioPlayerService : MediaSessionService() {
                     triedFallback = false
                     aospFailedForCurrentStation = false
                     reconnectAttempts = 0
-                    degradedActiveForCurrentStation = false
-                    recentStallTimestamps.clear()
                     val mode = PlaybackPersistence.loadAdaptiveMode(this)
                     SharedPlayerManager.setAdaptiveConstraints(
                         mode = mode,
@@ -767,9 +733,7 @@ class RadioPlayerService : MediaSessionService() {
                     )
                     acquireScreenOffLocks()
                     ensureForegroundStarted(name)
-                    startScreenOffWatchdog()
                     startStreamPlayback(url, name, country)
-                    maybePrefetchLowBandwidthStart(mode)
                 } else {
                     ensureForegroundStarted(activeStationName)
                 }
@@ -778,9 +742,6 @@ class RadioPlayerService : MediaSessionService() {
                 PlaybackPersistence.savePlayingIntent(this, false)
                 wasPlayingBeforeNetworkLoss = false
                 cancelScheduledReconnect()
-                cancelDebouncedStallCheck()
-                stopScreenOffWatchdog()
-                fallbackLookupJob?.cancel()
                 activePlayer?.pause()
                 PlaybackStateHolder.updateBufferHealth("Standby (Paused)")
                 releaseScreenOffLocks()
@@ -789,7 +750,6 @@ class RadioPlayerService : MediaSessionService() {
             ACTION_RESUME -> {
                 PlaybackPersistence.savePlayingIntent(this, true)
                 acquireScreenOffLocks()
-                startScreenOffWatchdog()
                 val player = activePlayer
                 if (player == null || player.mediaItemCount == 0) {
                     val last = PlaybackPersistence.loadLastStation(this)
@@ -817,7 +777,6 @@ class RadioPlayerService : MediaSessionService() {
                 if (PlaybackPersistence.wasPlaying(this) && !url.isNullOrBlank()) {
                     acquireScreenOffLocks()
                     ensureForegroundStarted(activeStationName)
-                    startScreenOffWatchdog()
                     startStreamPlayback(url, activeStationName, activeCountry)
                 } else {
                     ensureActiveEngine(shouldUseExoPlayer(url))
@@ -834,9 +793,6 @@ class RadioPlayerService : MediaSessionService() {
         PlaybackPersistence.savePlayingIntent(this, false)
         wasPlayingBeforeNetworkLoss = false
         cancelScheduledReconnect()
-        cancelDebouncedStallCheck()
-        stopScreenOffWatchdog()
-        fallbackLookupJob?.cancel()
         activePlayer?.let { p ->
             p.stop()
             p.clearMediaItems()
@@ -855,154 +811,10 @@ class RadioPlayerService : MediaSessionService() {
         val player = activePlayer
         val text = when {
             player == null || !PlaybackPersistence.wasPlaying(this) -> "Standby"
-            usingExoPlayer -> "ExoPlayer · ${player.totalBufferedDuration / 1000L}s buffered"
+            usingExoPlayer -> "Media3 Exo · ${player.totalBufferedDuration / 1000L}s buffered"
             else -> "AOSP Direct"
         }
         PlaybackStateHolder.updateBufferHealth(text)
-    }
-
-    private fun scheduleDebouncedStallCheck() {
-        cancelDebouncedStallCheck()
-        val runnable = Runnable {
-            pendingStallRunnable = null
-            if (PlaybackPersistence.wasPlaying(this@RadioPlayerService) &&
-                activePlayer?.playbackState == Player.STATE_BUFFERING
-            ) {
-                recordRebufferStallAndAdapt()
-            }
-        }
-        pendingStallRunnable = runnable
-        mainHandler.postDelayed(runnable, 15_000L)
-    }
-
-    private fun cancelDebouncedStallCheck() {
-        pendingStallRunnable?.let { mainHandler.removeCallbacks(it) }
-        pendingStallRunnable = null
-    }
-
-    private fun startScreenOffWatchdog() {
-        if (watchdogJob?.isActive == true) return
-        lastWatchdogWallMs = SystemClock.elapsedRealtime()
-        lastWatchdogCpuMs = SystemClock.uptimeMillis()
-        watchdogJob = serviceScope.launch {
-            while (isActive) {
-                delay(8_000L)
-                if (!PlaybackPersistence.wasPlaying(this@RadioPlayerService)) {
-                    stopScreenOffWatchdog()
-                    break
-                }
-
-                // Detect whether kernel suspended the app CPU while screen was off
-                val nowWall = SystemClock.elapsedRealtime()
-                val nowCpu = SystemClock.uptimeMillis()
-                val wallDelta = nowWall - lastWatchdogWallMs
-                val cpuDelta = nowCpu - lastWatchdogCpuMs
-                lastWatchdogWallMs = nowWall
-                lastWatchdogCpuMs = nowCpu
-                val cpuSleptMs = wallDelta - cpuDelta
-                if (cpuSleptMs > 3_000L) {
-                    PlaybackStateHolder.recordDiagnostic(
-                        "CPU slept ${cpuSleptMs / 1000L}s (${engineTag()})"
-                    )
-                }
-
-                // Keep wake/Wi-Fi locks pinned while playback intent is active
-                acquireScreenOffLocks()
-                publishBufferHealth()
-                val player = activePlayer ?: continue
-                val url = activeUrl ?: PlaybackPersistence.loadLastStation(this@RadioPlayerService)
-                    ?.let { it.urlResolved.ifBlank { it.url } }
-                val state = player.playbackState
-
-                // Only recover if genuinely stuck buffering > 35s or dropped to IDLE/ENDED;
-                // never cut off a stream that is actively playing or waiting out a brief network burst.
-                val stuckBuffering = state == Player.STATE_BUFFERING &&
-                    player.playWhenReady &&
-                    bufferingSinceMs > 0L &&
-                    nowWall - bufferingSinceMs > 35_000L
-                val stallReason: String? = when {
-                    state == Player.STATE_IDLE || state == Player.STATE_ENDED -> "${engineTag()} state=$state"
-                    stuckBuffering -> "${engineTag()} buffering>35s"
-                    else -> null
-                }
-
-                if (player.playWhenReady &&
-                    stallReason != null &&
-                    !url.isNullOrBlank() &&
-                    reconnectRunnable == null &&
-                    isNetworkConnected()
-                ) {
-                    Log.w("RadioPlayerService", "Watchdog recovering stalled stream ($stallReason)")
-                    PlaybackStateHolder.recordDiagnostic("Watchdog restart ($stallReason)")
-                    ensureForegroundStarted(activeStationName)
-                    startStreamPlayback(url, activeStationName, activeCountry)
-                }
-            }
-        }
-    }
-
-    private fun stopScreenOffWatchdog() {
-        watchdogJob?.cancel()
-        watchdogJob = null
-    }
-
-    private fun maybePrefetchLowBandwidthStart(mode: AdaptiveBitrateMode) {
-        if (mode != AdaptiveBitrateMode.LOW_BANDWIDTH) return
-        val current = PlaybackStateHolder.playbackState.value.currentStation ?: return
-        if (current.bitrate in 1..48 || current.urlResolved.contains(".m3u8", ignoreCase = true)) return
-        attemptLowBitrateMirrorSwitch(current, reasonLabel = "Low-BW Mode")
-    }
-
-    private fun recordRebufferStallAndAdapt() {
-        val state = PlaybackStateHolder.playbackState.value
-        if (state.adaptiveMode == AdaptiveBitrateMode.HIGH_QUALITY) return
-
-        val now = SystemClock.elapsedRealtime()
-        recentStallTimestamps.addLast(now)
-        while (recentStallTimestamps.isNotEmpty() && now - recentStallTimestamps.first() > STALL_WINDOW_MS) {
-            recentStallTimestamps.removeFirst()
-        }
-
-        if (recentStallTimestamps.size >= STALL_THRESHOLD && !degradedActiveForCurrentStation) {
-            degradedActiveForCurrentStation = true
-            SharedPlayerManager.setAdaptiveConstraints(
-                mode = state.adaptiveMode,
-                degradedConnection = true
-            )
-            PlaybackStateHolder.updateAdaptiveStatus(
-                note = "Poor connection · Adaptive guard active"
-            )
-            val current = state.currentStation
-            if (current != null && !state.isFallbackActive) {
-                attemptLowBitrateMirrorSwitch(current, reasonLabel = "Poor signal")
-            }
-        }
-    }
-
-    private fun attemptLowBitrateMirrorSwitch(station: StationEntity, reasonLabel: String) {
-        if (fallbackLookupJob?.isActive == true) return
-        fallbackLookupJob = serviceScope.launch {
-            val repo = (application as? NightbandApp)?.repository ?: return@launch
-            val lower = repo.findLowBitrateFallback(station, maxBitrateKbps = 64)
-            if (lower != null && PlaybackPersistence.wasPlaying(this@RadioPlayerService)) {
-                val lowerUrl = lower.urlResolved.ifBlank { lower.url }
-                if (lowerUrl != activeUrl) {
-                    activeUrl = lowerUrl
-                    fallbackUrl = lower.url
-                    activeStationName = lower.name
-                    activeCountry = lower.country
-                    triedFallback = false
-                    aospFailedForCurrentStation = false
-                    PlaybackPersistence.saveStation(this@RadioPlayerService, lower)
-                    PlaybackStateHolder.activateLowBitrateFallback(
-                        originalHq = station,
-                        fallback = lower,
-                        note = "$reasonLabel · Switched to ${lower.bitrate} kbps"
-                    )
-                    startStreamPlayback(lowerUrl, lower.name, lower.country)
-                }
-            }
-        }
     }
 
     private fun acquireScreenOffLocks() {
@@ -1026,9 +838,6 @@ class RadioPlayerService : MediaSessionService() {
         try {
             if (wifiLock == null) {
                 val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                // FULL_LOW_LATENCY only stays active while the app is foreground AND the screen is on,
-                // so it does nothing for a screen-off radio. HIGH_PERF (what RadioDroid uses) keeps
-                // working with the screen off.
                 @Suppress("DEPRECATION")
                 val lockMode = WifiManager.WIFI_MODE_FULL_HIGH_PERF
                 wifiLock = wm?.createWifiLock(lockMode, WIFI_LOCK_TAG)?.apply {
@@ -1112,7 +921,6 @@ class RadioPlayerService : MediaSessionService() {
     ) {
         cancelScheduledReconnect()
         hasStartedCurrentStream = false
-        bufferingSinceMs = SystemClock.elapsedRealtime()
         PlaybackStateHolder.updateError(null)
         PlaybackStateHolder.updateBuffering(true)
 
@@ -1120,9 +928,6 @@ class RadioPlayerService : MediaSessionService() {
         val player = ensureActiveEngine(useExo)
         if (useExo) {
             SharedPlayerManager.consumeTransferredBytes()
-            SharedPlayerManager.resetPreloadWindow(
-                isHls = url.contains(".m3u8", ignoreCase = true)
-            )
         }
 
         val mediaItem = buildMediaItem(url, name, country)
@@ -1153,12 +958,12 @@ class RadioPlayerService : MediaSessionService() {
             ) {
                 acquireScreenOffLocks()
                 ensureForegroundStarted(activeStationName)
-                PlaybackStateHolder.recordDiagnostic("Fast IDLE recovery (${engineTag()})")
+                PlaybackStateHolder.recordDiagnostic("IDLE recovery (${engineTag()})")
                 startStreamPlayback(url, activeStationName, activeCountry)
             }
         }
         reconnectRunnable = runnable
-        mainHandler.postDelayed(runnable, 600L)
+        mainHandler.postDelayed(runnable, 1_000L)
     }
 
     private fun scheduleReconnect() {
@@ -1191,11 +996,6 @@ class RadioPlayerService : MediaSessionService() {
         mainHandler.postDelayed(runnable, delayMs)
     }
 
-    /**
-     * After a permanent audio focus loss (another app grabbed focus, for example a notification
-     * or assistant), poll briefly and resume the stream once nothing else is playing music. Gives up
-     * after FOCUS_REGAIN_MAX_ATTEMPTS so we never fight a user who really switched to another player.
-     */
     private fun scheduleFocusRegainCheck(attempt: Int) {
         cancelFocusRegainCheck()
         val runnable = Runnable {
@@ -1218,7 +1018,6 @@ class RadioPlayerService : MediaSessionService() {
             } else {
                 PlaybackStateHolder.recordDiagnostic("Focus not regained, staying paused")
                 PlaybackPersistence.savePlayingIntent(this@RadioPlayerService, false)
-                stopScreenOffWatchdog()
                 releaseScreenOffLocks()
             }
         }
@@ -1243,6 +1042,12 @@ class RadioPlayerService : MediaSessionService() {
         val active = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(active) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun isBatteryWhitelisted(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        return pm?.isIgnoringBatteryOptimizations(packageName) ?: false
     }
 
     private fun createNotificationChannel() {
@@ -1296,15 +1101,12 @@ class RadioPlayerService : MediaSessionService() {
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onLost(network: Network) {
                     mainHandler.post {
-                        if (isNetworkConnected()) {
-                            return@post
-                        }
+                        if (isNetworkConnected()) return@post
                         if (PlaybackPersistence.wasPlaying(this@RadioPlayerService)) {
                             wasPlayingBeforeNetworkLoss = true
                             acquireScreenOffLocks()
                             ensureForegroundStarted(activeStationName)
-                            PlaybackStateHolder.recordDiagnostic("Default net lost")
-                            PlaybackStateHolder.updateError("Network paused — waiting to auto-resume")
+                            PlaybackStateHolder.recordDiagnostic("Net lost (buffer active)")
                             NightbandWidgetProvider.updateAllWidgets(this@RadioPlayerService)
                         }
                     }
@@ -1316,13 +1118,12 @@ class RadioPlayerService : MediaSessionService() {
                             if (PlaybackPersistence.wasPlaying(this@RadioPlayerService)) {
                                 wasPlayingBeforeNetworkLoss = true
                                 acquireScreenOffLocks()
-                                PlaybackStateHolder.recordDiagnostic("Default net blocked")
-                                PlaybackStateHolder.updateError("Background network blocked — waiting")
+                                PlaybackStateHolder.recordDiagnostic("Background net blocked")
                             }
                         } else if (wasPlayingBeforeNetworkLoss &&
                             PlaybackPersistence.wasPlaying(this@RadioPlayerService)
                         ) {
-                            PlaybackStateHolder.recordDiagnostic("Default net unblocked")
+                            PlaybackStateHolder.recordDiagnostic("Background net unblocked")
                             resumeAfterNetworkReady()
                         }
                     }
@@ -1331,7 +1132,7 @@ class RadioPlayerService : MediaSessionService() {
                 override fun onAvailable(network: Network) {
                     mainHandler.post {
                         if (wasPlayingBeforeNetworkLoss && PlaybackPersistence.wasPlaying(this@RadioPlayerService)) {
-                            PlaybackStateHolder.recordDiagnostic("Default net available")
+                            PlaybackStateHolder.recordDiagnostic("Net restored")
                             resumeAfterNetworkReady()
                         }
                     }
@@ -1386,81 +1187,31 @@ class RadioPlayerService : MediaSessionService() {
         }
     }
 
-    private fun registerDozeReceiver() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                if (PlaybackPersistence.wasPlaying(this@RadioPlayerService)) {
-                    val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-                    val idle = pm?.isDeviceIdleMode == true
-                    val saver = pm?.isPowerSaveMode == true
-                    PlaybackStateHolder.recordDiagnostic("Power/Doze (idle=$idle, saver=$saver)")
-                    acquireScreenOffLocks()
-                    val url = activeUrl
-                    if (activePlayer?.isPlaying != true && !url.isNullOrBlank() && isNetworkConnected()) {
-                        ensureForegroundStarted(activeStationName)
-                        startStreamPlayback(url, activeStationName, activeCountry)
-                    }
-                }
-            }
-        }
-        dozeReceiver = receiver
-        try {
-            val filter = IntentFilter().apply {
-                addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
-                addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
-            }
-            registerReceiver(receiver, filter)
-        } catch (e: Exception) {
-            Log.w("RadioPlayerService", "Doze receiver registration failed", e)
-        }
-    }
-
     private fun registerScreenReceiver() {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (!PlaybackPersistence.wasPlaying(this@RadioPlayerService)) return
                 when (intent?.action) {
                     Intent.ACTION_SCREEN_OFF -> {
-                        lastWatchdogWallMs = SystemClock.elapsedRealtime()
-                        lastWatchdogCpuMs = SystemClock.uptimeMillis()
                         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
                         val idle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) pm?.isDeviceIdleMode == true else false
                         val saver = pm?.isPowerSaveMode == true
-                        val nm = getSystemService(NotificationManager::class.java)
-                        val nmEnabled = nm?.areNotificationsEnabled() ?: true
-                        val sysNotif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                            try {
-                                nm?.activeNotifications?.any { it.id == NOTIFICATION_ID } == true
-                            } catch (_: Exception) {
-                                false
-                            }
-                        } else {
-                            true
-                        }
-                        val notifOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            ContextCompat.checkSelfPermission(
-                                this@RadioPlayerService,
-                                Manifest.permission.POST_NOTIFICATIONS
-                            ) == PackageManager.PERMISSION_GRANTED
-                        } else {
-                            true
-                        }
+                        val whitelistLabel = if (isBatteryWhitelisted()) "Unrestricted" else "Standard"
                         val bufLabel = if (usingExoPlayer) {
                             "buf=${exoPlayer?.totalBufferedDuration ?: 0L}ms"
                         } else {
                             "aosp=${activePlayer?.isPlaying == true}"
                         }
                         PlaybackStateHolder.recordDiagnostic(
-                            "Screen OFF (${engineTag()}, fg=$isForegroundStarted, sysNotif=$sysNotif, notif=$notifOk/$nmEnabled, idle=$idle, saver=$saver, $bufLabel)"
+                            "Screen OFF (${engineTag()}, whitelist=$whitelistLabel, idle=$idle, saver=$saver, $bufLabel)"
                         )
                         acquireScreenOffLocks()
                         ensureForegroundStarted(activeStationName)
-                        startScreenOffWatchdog()
                     }
                     Intent.ACTION_SCREEN_ON -> {
                         PlaybackStateHolder.recordDiagnostic("Screen ON (${engineTag()})")
                         acquireScreenOffLocks()
+                        publishBufferHealth()
                     }
                 }
             }
@@ -1482,6 +1233,7 @@ class RadioPlayerService : MediaSessionService() {
         widgetTickerJob = serviceScope.launch {
             while (isActive) {
                 delay(30_000L)
+                publishBufferHealth()
                 NightbandWidgetProvider.updateAllWidgets(this@RadioPlayerService)
             }
         }
@@ -1501,8 +1253,6 @@ class RadioPlayerService : MediaSessionService() {
 
     override fun onDestroy() {
         cancelScheduledReconnect()
-        stopScreenOffWatchdog()
-        fallbackLookupJob?.cancel()
         stopWidgetTicker()
         releaseScreenOffLocks()
         mainHandler.removeCallbacksAndMessages(null)
@@ -1514,13 +1264,6 @@ class RadioPlayerService : MediaSessionService() {
             }
         }
         batteryReceiver = null
-        dozeReceiver?.let {
-            try {
-                unregisterReceiver(it)
-            } catch (_: Exception) {
-            }
-        }
-        dozeReceiver = null
         screenReceiver?.let {
             try {
                 unregisterReceiver(it)

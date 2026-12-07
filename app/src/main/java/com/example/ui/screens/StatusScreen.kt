@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.PowerManager
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
@@ -249,7 +248,7 @@ fun StatusScreen(
                             ) {
                                 Text(
                                     text = when (mode) {
-                                        StreamEngineMode.EXOPLAYER_OKHTTP -> "Exo+OkHttp"
+                                        StreamEngineMode.EXOPLAYER_OKHTTP -> "Media3 Exo"
                                         StreamEngineMode.AUTO_AOSP -> "Auto"
                                         StreamEngineMode.AOSP_MEDIA_PLAYER -> "AOSP Direct"
                                     },
@@ -272,12 +271,12 @@ fun StatusScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Preload Cushion",
+                    text = "Live Buffer",
                     style = MaterialTheme.typography.bodyLarge,
                     color = NightOnCanvas
                 )
                 Text(
-                    text = playbackState.bufferHealthText.ifBlank { "12s Silent Buffer" },
+                    text = playbackState.bufferHealthText.ifBlank { "15s–50s Live Buffer" },
                     style = MaterialTheme.typography.labelMedium,
                     color = NightOnSurfaceMuted
                 )
@@ -351,7 +350,7 @@ fun StatusScreen(
                     .clip(RoundedCornerShape(10.dp))
                     .clickable {
                         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                        openBatteryOptimizationSettings(context)
+                        BatteryMonitor.openBatteryWhitelistOrAppDetails(context)
                     }
                     .padding(vertical = 4.dp)
                     .testTag("battery_survival_card"),
@@ -366,9 +365,9 @@ fun StatusScreen(
                     )
                     Text(
                         text = if (status.isBatteryOptimizationIgnored) {
-                            "Unrestricted for screen-off playback"
+                            "Unrestricted · Tap for OEM battery settings"
                         } else {
-                            "Tap to allow unrestricted background battery"
+                            "Tap to whitelist for overnight playback"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = NightOnSurfaceMuted
@@ -402,7 +401,7 @@ fun StatusScreen(
                     .clip(RoundedCornerShape(10.dp))
                     .clickable {
                         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                        openUnrestrictedDataSettings(context)
+                        BatteryMonitor.openUnrestrictedDataSettings(context)
                     }
                     .padding(vertical = 4.dp)
                     .testTag("unrestricted_data_card"),
@@ -763,46 +762,6 @@ private fun SettingsGroupCard(
                 color = NightOnSurfaceMuted
             )
             content()
-        }
-    }
-}
-
-private fun openUnrestrictedDataSettings(context: Context) {
-    val packageUri = Uri.parse("package:${context.packageName}")
-    val intents = buildList {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            add(Intent(Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS, packageUri))
-        }
-        add(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
-    }
-    for (intent in intents) {
-        try {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-            return
-        } catch (_: Exception) {
-        }
-    }
-}
-
-private fun openBatteryOptimizationSettings(context: Context) {
-    val packageUri = Uri.parse("package:${context.packageName}")
-    val intents = buildList {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-            if (pm?.isIgnoringBatteryOptimizations(context.packageName) == false) {
-                add(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri))
-            }
-            add(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-        }
-        add(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
-    }
-    for (intent in intents) {
-        try {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-            return
-        } catch (_: Exception) {
         }
     }
 }

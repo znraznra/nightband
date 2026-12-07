@@ -10,7 +10,7 @@ enum class AdaptiveBitrateMode(val label: String) {
 }
 
 enum class StreamEngineMode(val label: String, val shortLabel: String) {
-    EXOPLAYER_OKHTTP("ExoPlayer + OkHttp", "EXOPLAYER"),
+    EXOPLAYER_OKHTTP("Media3 Exo", "MEDIA3 EXO"),
     AUTO_AOSP("Auto (AOSP + Exo)", "AUTO AOSP"),
     AOSP_MEDIA_PLAYER("AOSP Direct", "AOSP DIRECT")
 }

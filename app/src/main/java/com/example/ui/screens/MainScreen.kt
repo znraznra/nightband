@@ -186,7 +186,11 @@ fun MainScreen(viewModel: RadioViewModel) {
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = stringResource(R.string.banner_restriction_warning),
+                                text = if (!systemStatus.isBatteryOptimizationIgnored) {
+                                    stringResource(R.string.banner_whitelist_warning)
+                                } else {
+                                    stringResource(R.string.banner_restriction_warning)
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = NightOnCanvas,
                                 maxLines = 2,
@@ -196,12 +200,20 @@ fun MainScreen(viewModel: RadioViewModel) {
                             TextButton(
                                 onClick = {
                                     view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                    navigateToTab(Screen.Status)
+                                    if (!systemStatus.isBatteryOptimizationIgnored) {
+                                        BatteryMonitor.openBatteryWhitelistOrAppDetails(context)
+                                    } else {
+                                        BatteryMonitor.openUnrestrictedDataSettings(context)
+                                    }
                                 },
                                 modifier = Modifier.testTag("banner_fix_button")
                             ) {
                                 Text(
-                                    text = stringResource(R.string.banner_fix_action),
+                                    text = if (!systemStatus.isBatteryOptimizationIgnored) {
+                                        stringResource(R.string.banner_whitelist_action)
+                                    } else {
+                                        stringResource(R.string.banner_fix_action)
+                                    },
                                     color = WarmGold,
                                     style = MaterialTheme.typography.labelMedium
                                 )

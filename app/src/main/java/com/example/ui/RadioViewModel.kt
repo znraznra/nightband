@@ -276,7 +276,7 @@ class RadioViewModel(application: Application) :
             mode = mode,
             note = when (mode) {
                 AdaptiveBitrateMode.LOW_BANDWIDTH -> "Low-BW mode active (<= 32 kbps cap)"
-                AdaptiveBitrateMode.HIGH_QUALITY -> "HQ mode active (adaptive fallback off)"
+                AdaptiveBitrateMode.HIGH_QUALITY -> "HQ mode active (bitrate cap off)"
                 AdaptiveBitrateMode.AUTO -> null
             }
         )

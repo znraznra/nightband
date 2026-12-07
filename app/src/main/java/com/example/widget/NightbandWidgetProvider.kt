@@ -69,7 +69,7 @@ class NightbandWidgetProvider : AppWidgetProvider() {
 
         fun updateAllWidgets(context: Context) {
             val appContext = context.applicationContext
-            val manager = AppWidgetManager.getInstance(appContext)
+            val manager = AppWidgetManager.getInstance(appContext) ?: return
             val component = ComponentName(appContext, NightbandWidgetProvider::class.java)
             val ids = manager.getAppWidgetIds(component)
             if (ids.isNotEmpty()) {

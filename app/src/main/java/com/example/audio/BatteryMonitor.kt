@@ -150,4 +150,47 @@ object BatteryMonitor {
         _status.value = updated
         return updated
     }
+
+    fun openBatteryWhitelistOrAppDetails(context: Context) {
+        val packageUri = android.net.Uri.parse("package:${context.packageName}")
+        val intents = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val alreadyIgnored = pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+                if (!alreadyIgnored) {
+                    add(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri))
+                    add(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                } else {
+                    add(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
+                    add(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                }
+            }
+            add(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
+        }
+        launchFirstAvailable(context, intents)
+    }
+
+    fun openUnrestrictedDataSettings(context: Context) {
+        val packageUri = android.net.Uri.parse("package:${context.packageName}")
+        val intents = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                add(Intent(android.provider.Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS, packageUri))
+            }
+            add(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
+        }
+        launchFirstAvailable(context, intents)
+    }
+
+    private fun launchFirstAvailable(context: Context, intents: List<Intent>) {
+        for (intent in intents) {
+            try {
+                if (context !is android.app.Activity) {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+                return
+            } catch (_: Exception) {
+            }
+        }
+    }
 }

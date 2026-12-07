@@ -32,13 +32,15 @@
     <string name="eq_loudness">Loudness Boost</string>
     <string name="eq_volume">Output Volume</string>
     <string name="eq_reset">Reset Flat</string>
-    <string name="abr_title">Stream Quality &amp; Stall Guard</string>
+    <string name="abr_title">Stream Quality Cap</string>
     <string name="abr_restore_hq">Restore HQ</string>
     <string name="unrestricted_data_title">Unrestricted Background Data</string>
     <string name="unrestricted_data_desc">Allow Nightband to keep streaming smoothly when Data Saver is on or the screen is off.</string>
     <string name="unrestricted_data_action">Open Data Usage Settings</string>
-    <string name="banner_restriction_warning">Background data or battery may be restricted when screen is off.</string>
+    <string name="banner_whitelist_warning">Allow unrestricted battery so radio keeps playing overnight.</string>
+    <string name="banner_whitelist_action">Allow</string>
+    <string name="banner_restriction_warning">Background data may be restricted when screen is off.</string>
     <string name="banner_fix_action">Fix</string>
     <string name="playback_engine_title">Playback Engine</string>
-    <string name="playback_engine_desc">ExoPlayer + OkHttp (default) silently preloads up to a 12-second stream cushion before starting audio to absorb screen-off radio pauses, while Auto and AOSP Direct route to Android\'s system media daemon.</string>
+    <string name="playback_engine_desc">Media3 Exo (default) streams live audio with Android\'s built-in HTTP stack and a 15s–50s live buffer, while Auto and AOSP Direct route to Android\'s system media daemon.</string>
 </resources>

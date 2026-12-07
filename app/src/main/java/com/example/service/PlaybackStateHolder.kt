@@ -16,7 +16,7 @@ data class PlaybackState(
     val volume: Float = 1.0f,
     val adaptiveMode: AdaptiveBitrateMode = AdaptiveBitrateMode.AUTO,
     val engineMode: StreamEngineMode = StreamEngineMode.EXOPLAYER_OKHTTP,
-    val activeEngineLabel: String = "ExoPlayer + OkHttp",
+    val activeEngineLabel: String = "Media3 Exo",
     val bufferHealthText: String = "Standby",
     val activeBitrateKbps: Int = 0,
     val isFallbackActive: Boolean = false,
@@ -171,7 +171,7 @@ object PlaybackStateHolder {
         val currentEngineMode = _playbackState.value.engineMode
         val currentUserVol = _playbackState.value.userVolume
         val engineLabel = if (currentEngineMode == StreamEngineMode.EXOPLAYER_OKHTTP) {
-            "ExoPlayer + OkHttp"
+            "Media3 Exo"
         } else {
             "AOSP Direct"
         }

@@ -143,17 +143,21 @@ object SharedPlayerManager {
             val httpDataSourceFactory = DefaultHttpDataSource.Factory()
                 .setUserAgent("NightbandRadio/1.0 (Android; Media3)")
                 .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(15_000)
-                .setReadTimeoutMs(30_000)
+                .setConnectTimeoutMs(10_000)
+                .setReadTimeoutMs(10_000)
 
             val liveDataSourceFactory = LiveRadioDataSource.Factory(
                 upstreamFactory = httpDataSourceFactory,
-                transferListener = transferTelemetryListener
+                transferListener = transferTelemetryListener,
+                onDiagnostic = { msg -> onStreamDiagnostic?.invoke(msg) }
             )
 
             val mediaSourceFactory = DefaultMediaSourceFactory(liveDataSourceFactory)
                 .setLoadErrorHandlingPolicy(
-                    RadioLoadErrorHandlingPolicy(isOnline = { hasNetwork(appContext) })
+                    RadioLoadErrorHandlingPolicy(
+                        isOnline = { hasNetwork(appContext) },
+                        onDiagnostic = { msg -> onStreamDiagnostic?.invoke(msg) }
+                    )
                 )
 
             // Disable live-edge speed-ups (1.0f min/max) so ExoPlayer plays at natural rate

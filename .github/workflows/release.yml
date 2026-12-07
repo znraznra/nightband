@@ -38,14 +38,40 @@ jobs:
           SECRET_KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
           SECRET_STORE_PASS: ${{ secrets.STORE_PASSWORD }}
           SECRET_KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
           if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
             base64 -d debug.keystore.base64 > debug.keystore
           fi
 
           if [ -n "$SECRET_KEYSTORE_B64" ] && [ -n "$SECRET_STORE_PASS" ] && [ -n "$SECRET_KEY_PASS" ]; then
-            echo "$SECRET_KEYSTORE_B64" | base64 -d > "${{ runner.temp }}/release-upload.jks"
-            echo "KEYSTORE_PATH=${{ runner.temp }}/release-upload.jks" >> "$GITHUB_ENV"
+            UPLOAD_JKS="${{ runner.temp }}/release-upload.jks"
+            echo "$SECRET_KEYSTORE_B64" | base64 -d > "$UPLOAD_JKS"
+            if ! LC_ALL=C keytool -list -keystore "$UPLOAD_JKS" -storepass "$SECRET_STORE_PASS" -alias upload >/dev/null 2>&1; then
+              SRC_ALIAS="$SECRET_KEY_ALIAS"
+              if [ -z "$SRC_ALIAS" ]; then
+                SRC_ALIAS=$(LC_ALL=C keytool -list -v -keystore "$UPLOAD_JKS" -storepass "$SECRET_STORE_PASS" \
+                  | awk '/^Alias name: /{a=substr($0,13)} /^Entry type: PrivateKeyEntry/{print a; exit}')
+              fi
+              if [ -z "$SRC_ALIAS" ]; then
+                echo "No PrivateKeyEntry found in KEYSTORE_BASE64 keystore (and no alias 'upload')." >&2
+                exit 1
+              fi
+              echo "Renaming temporary CI keystore alias '$SRC_ALIAS' -> 'upload'"
+              if ! keytool -changealias \
+                -alias "$SRC_ALIAS" \
+                -destalias upload \
+                -keystore "$UPLOAD_JKS" \
+                -storepass "$SECRET_STORE_PASS" \
+                -keypass "$SECRET_KEY_PASS"; then
+                keytool -changealias \
+                  -alias "$SRC_ALIAS" \
+                  -destalias upload \
+                  -keystore "$UPLOAD_JKS" \
+                  -storepass "$SECRET_STORE_PASS"
+              fi
+            fi
+            echo "KEYSTORE_PATH=$UPLOAD_JKS" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=$SECRET_STORE_PASS" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$SECRET_KEY_PASS" >> "$GITHUB_ENV"
             echo "signing_mode=Production Upload Keystore" >> "$GITHUB_OUTPUT"

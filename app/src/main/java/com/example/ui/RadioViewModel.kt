@@ -3,10 +3,13 @@ package com.example.ui
 import android.app.Application
 import android.content.ComponentCallbacks2
 import android.content.res.Configuration
+import android.os.Bundle
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewModelScope
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import com.example.NightbandApp
 import com.example.data.db.StationEntity
 import com.example.service.AdaptiveBitrateMode
@@ -29,6 +32,9 @@ class RadioViewModel(application: Application) :
     ComponentCallbacks2 {
 
     private val repository = (application as NightbandApp).repository
+
+    @Volatile
+    private var mediaController: MediaController? = null
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -236,20 +242,43 @@ class RadioViewModel(application: Application) :
         }
     }
 
+    fun attachMediaController(controller: MediaController) {
+        mediaController = controller
+    }
+
+    fun detachMediaController() {
+        mediaController = null
+    }
+
     fun playStation(station: StationEntity) {
         viewModelScope.launch {
             val app = getApplication<Application>()
             PlaybackPersistence.saveStation(app, station)
+            PlaybackPersistence.savePlayingIntent(app, true)
             repository.markRecent(station)
             PlaybackStateHolder.updateStation(station.copy(isRecent = true))
             val primaryUrl = station.urlResolved.ifBlank { station.url }
-            RadioPlayerService.playStream(
-                context = app,
-                url = primaryUrl,
-                fallbackUrl = station.url,
-                name = station.name,
-                country = station.country
-            )
+            val controller = mediaController?.takeIf { it.isConnected }
+            if (controller != null) {
+                val args = Bundle().apply {
+                    putString(RadioPlayerService.EXTRA_STREAM_URL, primaryUrl)
+                    putString(RadioPlayerService.EXTRA_FALLBACK_URL, station.url)
+                    putString(RadioPlayerService.EXTRA_STATION_NAME, station.name)
+                    putString(RadioPlayerService.EXTRA_STATION_COUNTRY, station.country)
+                }
+                controller.sendCustomCommand(
+                    SessionCommand(RadioPlayerService.ACTION_PLAY, Bundle.EMPTY),
+                    args
+                )
+            } else {
+                RadioPlayerService.playStream(
+                    context = app,
+                    url = primaryUrl,
+                    fallbackUrl = station.url,
+                    name = station.name,
+                    country = station.country
+                )
+            }
             NightbandWidgetProvider.updateAllWidgets(app)
         }
     }
@@ -258,15 +287,34 @@ class RadioViewModel(application: Application) :
         val app = getApplication<Application>()
         val state = PlaybackStateHolder.playbackState.value
         val station = state.currentStation ?: PlaybackPersistence.loadLastStation(app) ?: return
+        val controller = mediaController?.takeIf { it.isConnected }
         if (state.isPlaying || state.isBuffering) {
-            RadioPlayerService.togglePauseResume(app, isCurrentlyPlaying = true)
+            if (controller != null) {
+                PlaybackPersistence.savePlayingIntent(app, false)
+                controller.pause()
+            } else {
+                RadioPlayerService.togglePauseResume(app, isCurrentlyPlaying = true)
+            }
+        } else if (controller != null && controller.mediaItemCount > 0) {
+            PlaybackPersistence.savePlayingIntent(app, true)
+            controller.play()
         } else {
             playStation(station)
         }
     }
 
     fun stopPlayback() {
-        RadioPlayerService.stopPlayback(getApplication())
+        val app = getApplication<Application>()
+        val controller = mediaController?.takeIf { it.isConnected }
+        if (controller != null) {
+            PlaybackPersistence.savePlayingIntent(app, false)
+            controller.sendCustomCommand(
+                SessionCommand(RadioPlayerService.ACTION_STOP, Bundle.EMPTY),
+                Bundle.EMPTY
+            )
+        } else {
+            RadioPlayerService.stopPlayback(app)
+        }
     }
 
     fun setAdaptiveBitrateMode(mode: AdaptiveBitrateMode) {
@@ -288,7 +336,17 @@ class RadioViewModel(application: Application) :
 
     fun setStreamEngineMode(mode: StreamEngineMode) {
         val app = getApplication<Application>()
-        RadioPlayerService.switchEngine(app, mode)
+        val controller = mediaController?.takeIf { it.isConnected }
+        if (controller != null) {
+            PlaybackPersistence.saveEngineMode(app, mode)
+            PlaybackStateHolder.updateEngineMode(mode)
+            controller.sendCustomCommand(
+                SessionCommand(RadioPlayerService.ACTION_SWITCH_ENGINE, Bundle.EMPTY),
+                Bundle.EMPTY
+            )
+        } else {
+            RadioPlayerService.switchEngine(app, mode)
+        }
     }
 
     fun setThemeMode(mode: AppThemeMode) {
@@ -297,7 +355,8 @@ class RadioViewModel(application: Application) :
     }
 
     fun restoreHqStream() {
-        RadioPlayerService.restoreHqStream(getApplication())
+        val hq = PlaybackStateHolder.playbackState.value.originalHqStation ?: return
+        playStation(hq)
     }
 
     override fun onStart(owner: LifecycleOwner) {
@@ -334,6 +393,7 @@ class RadioViewModel(application: Application) :
     }
 
     override fun onCleared() {
+        mediaController = null
         getApplication<Application>().unregisterComponentCallbacks(this)
         super.onCleared()
     }
